@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass, field
 
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.config import Settings
 from app.engagement import EngagementStore
@@ -40,6 +41,12 @@ def create_app(settings: Settings | None = None, client: LlmClient | None = None
 
     from app.api import bp
     app.register_blueprint(bp)
+
+    # Behind nginx (the only way in on a server: the API listens on 127.0.0.1). With URL_PREFIX
+    # nginx serves the API under a path of a shared domain (e.g. /svm/bites), strips it and sends
+    # it as X-Forwarded-Prefix; this puts it in request.script_root, so the links the API hands
+    # out (StreamUrl, the Swagger page and its spec) carry it.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_prefix=1)
 
     if not settings.service_token:
         logging.getLogger("bite").warning(

@@ -64,3 +64,21 @@ def test_the_model_is_called_bonc_bg_ai_everywhere_it_shows():
     for shown in (json.dumps(ready), json.dumps(result), c.get("/openapi.yaml").get_data(as_text=True)):
         assert "qwen" not in shown.lower()
     app.extensions["bite"].queue.stop()
+
+
+def test_links_carry_the_path_nginx_serves_the_api_under():
+    """URL_PREFIX: nginx serves the API at https://<shared domain>/svm/bites/, strips the prefix and
+    sends it as X-Forwarded-Prefix."""
+    app, _ = make_app()
+    c = app.test_client()
+    h = {"X-Forwarded-Prefix": "/svm/bites"}
+    page = c.get("/docs", headers=h).get_data(as_text=True)
+    assert 'src="/svm/bites/docs/swagger-ui-bundle.js"' in page and 'url: "/svm/bites/openapi.yaml"' in page
+    spec = yaml.safe_load(c.get("/openapi.yaml", headers=h).get_data(as_text=True))
+    assert spec["servers"][0]["url"] == "/svm/bites/"
+    job = c.post("/v1/bite/jobs", json={"Body": LONG}, headers=h).get_json()["Data"]
+    assert job["StreamUrl"] == f"/svm/bites/v1/bite/jobs/{job['JobId']}/stream"
+    # Without the header (its own domain, or a laptop) nothing changes.
+    assert yaml.safe_load(c.get("/openapi.yaml").get_data(as_text=True))["servers"][0]["url"] == "/"
+    assert 'src="/docs/swagger-ui-bundle.js"' in c.get("/docs").get_data(as_text=True)
+    app.extensions["bite"].queue.stop()

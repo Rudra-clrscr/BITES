@@ -33,12 +33,15 @@ env_get() {
 
 DOMAIN="$(env_get DOMAIN)"
 EMAIL="$(env_get CERTBOT_EMAIL)"
+# Optional: serve the API under a path of a domain another nginx site already serves (e.g. /svm/bites).
+PREFIX="$(env_get URL_PREFIX)"; PREFIX="${PREFIX%/}"
 TOKEN="$(env_get SERVICE_TOKEN)"
 APP_PORT="$(env_get APP_PORT 8090)"
 MODEL="$(env_get OLLAMA_MODEL qwen3.5:2b)"
 BITE_MODEL="$(env_get BITE_MODEL bonc-bg-ai)"
 
 [[ -n "$DOMAIN" && "$DOMAIN" != "bite.example.com" ]] || die "Set DOMAIN in deploy/.env"
+[[ -z "$PREFIX" || "$PREFIX" =~ ^(/[A-Za-z0-9._~-]+)+$ ]] || die "URL_PREFIX must look like /svm/bites (or be empty)"
 if [[ "$EMAIL" == *@example.com ]]; then EMAIL=""; fi
 # SERVICE_TOKEN is optional: empty leaves the API open to all (the BONC setup); set, it must be
 # long and random, and every /v1/bite call must send it.
@@ -100,6 +103,70 @@ grep -q '"status": *"ready"' <<<"$ready" || die "The API is up but the model is 
 
 say "Loading the model into memory (the first Bite would otherwise pay for it)"
 "${COMPOSE[@]}" exec -T ollama ollama run "$BITE_MODEL" "Say OK." >/dev/null && echo "Loaded."
+
+sites_for_domain() {
+  grep -lsE "(^|[[:space:];{])server_name[^;]*[[:space:]]${DOMAIN//./[.]}([[:space:]]|;)" \
+    /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | grep -v "/$SITE\$" || true
+}
+
+if [[ -n "$PREFIX" ]]; then
+  # --- Shared domain: the Bite API under https://$DOMAIN$PREFIX/ on another app's nginx site ----
+  say "Adding the Bite API under https://$DOMAIN$PREFIX/ (a path of an existing site)"
+  host_sites="$(sites_for_domain)"
+  [[ -n "$host_sites" ]] || die "No nginx site serves $DOMAIN yet. URL_PREFIX puts the Bite API under a path of an existing site; leave URL_PREFIX empty to give it its own site and certificate."
+  mkdir -p /etc/nginx/snippets
+  snippet=/etc/nginx/snippets/$SITE.conf
+  sed -e "s#__PREFIX__#$PREFIX#g" -e "s/__APP_PORT__/$APP_PORT/g" \
+    "$REPO_DIR/deploy/nginx-bonc-bite-location.conf" > "$snippet"
+  if [[ -L "/etc/nginx/sites-enabled/$SITE" ]]; then
+    rm -f "/etc/nginx/sites-enabled/$SITE"   # the Bite API's own site from a run without URL_PREFIX
+    echo "Removed the Bite API's own nginx site (not used with URL_PREFIX)."
+  fi
+  if ! grep -qsE "^[[:space:]]*include[[:space:]]+(/etc/nginx/)?snippets/$SITE[.]conf;" /etc/nginx/sites-enabled/*; then
+    nginx -t && systemctl reload nginx
+    cat <<EOF
+
+One manual step left. Open the site that serves $DOMAIN:
+
+    sudo nano $(echo $host_sites | awk '{print $1}')
+
+Inside its HTTPS server block (the one with "listen 443 ssl" and "server_name $DOMAIN"),
+add this line next to the other "location" / "include snippets/..." lines:
+
+    include snippets/$SITE.conf;
+
+Then run:  sudo nginx -t && sudo systemctl reload nginx
+and re-run: sudo bash deploy/setup.sh   (to check it)
+EOF
+    exit 0
+  fi
+  nginx -t || die "nginx rejected the configuration. See the error above."
+  systemctl reload nginx
+  # A reload is graceful: old nginx workers answer for a moment, so give it a few tries.
+  ok=""
+  for _ in $(seq 10); do
+    if curl -fsS --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN$PREFIX/ready" >/dev/null 2>&1; then ok=1; break; fi
+    sleep 1
+  done
+  if [[ -n "$ok" ]]; then
+    echo "https://$DOMAIN$PREFIX/ready answers."
+  else
+    warn "https://$DOMAIN$PREFIX/ready did not answer. Check that the include line is in the HTTPS (443) server block."
+  fi
+  say "Done"
+  cat <<EOF
+The Bite API is running at https://$DOMAIN$PREFIX/  (model: BONC B&G AI; the rest of $DOMAIN is untouched)
+
+  API docs:      https://$DOMAIN$PREFIX/docs   (Swagger UI; the spec is https://$DOMAIN$PREFIX/openapi.yaml)
+  Create a Bite: POST https://$DOMAIN$PREFIX/v1/bite/jobs
+  Ready check:   curl -s https://$DOMAIN$PREFIX/ready
+  Auth:          $( [[ -n "$TOKEN" ]] && echo "every /v1/bite call needs  Authorization: Bearer <SERVICE_TOKEN from deploy/.env>" || echo "none - the API is open to all (set SERVICE_TOKEN in deploy/.env to lock it)")
+
+  Logs:          sudo docker compose -f deploy/docker-compose.yml logs -f bite-api
+  Update:        sudo bash deploy/update.sh
+EOF
+  exit 0
+fi
 
 say "Adding the nginx site for $DOMAIN"
 others="$(grep -lsE "(^|[[:space:];{])server_name[^;]*[[:space:]]${DOMAIN//./[.]}([[:space:]]|;)" \

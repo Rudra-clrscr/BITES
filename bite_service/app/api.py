@@ -163,7 +163,7 @@ def _parse_article():
 
 
 def _with_urls(data: dict) -> dict:
-    data["StreamUrl"] = f"/v1/bite/jobs/{data['JobId']}/stream"
+    data["StreamUrl"] = f"{request.script_root}/v1/bite/jobs/{data['JobId']}/stream"
     return data
 
 
@@ -550,8 +550,10 @@ def root():
     API docs and the health checks."""
     if _svc().settings.demo_page:
         return redirect("/bonc", code=302)
-    return jsonify(_envelope({"service": "bonc-bite", "model": _svc().settings.llm.name, "docs": "/docs",
-                              "openapi": "/openapi.yaml", "health": "/health", "ready": "/ready"},
+    root = request.script_root
+    return jsonify(_envelope({"service": "bonc-bite", "model": _svc().settings.llm.name, "docs": f"{root}/docs",
+                              "openapi": f"{root}/openapi.yaml", "health": f"{root}/health",
+                              "ready": f"{root}/ready"},
                              "BONC Bite summarizer.")), 200
 
 
@@ -559,13 +561,23 @@ def root():
 @bp.get("/docs/<path:name>")
 def docs_page(name: str = "index.html"):
     """Swagger UI for the API (app/static/openapi.yaml). Always served, in production too: it is
-    the API's documentation and holds nothing secret."""
-    return send_from_directory(STATIC_DIR / "swagger", name)
+    the API's documentation and holds nothing secret. The page's own links carry the path
+    prefix the API is served under (request.script_root, e.g. /svm/bites behind nginx)."""
+    if name != "index.html":
+        return send_from_directory(STATIC_DIR / "swagger", name)
+    root = request.script_root
+    page = (STATIC_DIR / "swagger" / "index.html").read_text(encoding="utf-8")
+    page = page.replace('"/docs/', f'"{root}/docs/').replace('url: "/openapi.yaml"', f'url: "{root}/openapi.yaml"')
+    return Response(page, mimetype="text/html")
 
 
 @bp.get("/openapi.yaml")
 def openapi_spec():
-    return send_from_directory(STATIC_DIR, "openapi.yaml", mimetype="application/yaml")
+    """The spec, with its server set to where the API is served, so Swagger's "Try it out"
+    calls this API and not the root of a shared domain."""
+    spec = (STATIC_DIR / "openapi.yaml").read_text(encoding="utf-8")
+    spec = spec.replace("\n  - url: /\n", f"\n  - url: {request.script_root or ''}/\n", 1)
+    return Response(spec, mimetype="application/yaml")
 
 
 @bp.get("/bonc")

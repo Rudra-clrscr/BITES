@@ -34,6 +34,28 @@ Each app then runs its own Ollama and holds its own model in RAM: Bite needs abo
 its own share. Both apps share the CPU, so a Bite is slower while a resume is being read.
 `setup.sh` is safe to re-run.
 
+## Sharing a domain (e.g. under BONC_Legal's `/svm/`)
+
+To serve the API under a path of a domain that another site on the server already serves with
+HTTPS, set in `deploy/.env`:
+
+```
+DOMAIN=<the shared domain>
+URL_PREFIX=/svm/bites
+```
+
+The API is then at `https://<DOMAIN>/svm/bites/...` (Swagger at `/svm/bites/docs`), and the rest
+of the domain is untouched. `setup.sh` gets no certificate and adds no site; it writes
+`/etc/nginx/snippets/bonc-bite.conf` and prints the one line to add to the shared site's HTTPS
+(`listen 443`) server block yourself:
+
+```
+include snippets/bonc-bite.conf;
+```
+
+Then `sudo nginx -t && sudo systemctl reload nginx` and run `setup.sh` again to check it. nginx
+uses the longest matching path, so `/svm/bites/` goes to this API even next to BONC_Legal's `/svm/`.
+
 ## The model
 
 `deploy/model.sh` builds BONC B&G AI, under the Ollama name `bonc-bg-ai` (`BITE_MODEL`), from three parts:
