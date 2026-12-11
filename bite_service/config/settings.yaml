@@ -1,0 +1,103 @@
+# Runtime settings for the BONC Bite summarizer service.
+# Env vars override some keys - see app/config.py. Every number here is a starting point to be
+# tuned with the bake-off (scripts/bakeoff.py) on the real Contabo box, not a measured value.
+
+limits:
+  max_chars: 750             # HARD limit on the summary. Nothing longer is ever returned.
+  target_chars: 700          # the top of the range the prompt asks for; the gap is the safety margin
+  min_chars: 550             # the bottom of that range. Small models undershoot a bare "at most N"
+                             # badly (300-500 measured with "at most 650"), so the prompt asks for
+                             # min_chars-target_chars instead.
+  lengthen_below: 500        # a Bite shorter than this gets one "expand it" retry
+                             # (retries.lengthen) - but only while it is under half the
+                             # article's length: a short article may not hold more to say.
+  headline_max_chars: 80
+                             # A character is a visible character inside the words: spaces do
+                             # not count, a Hindi conjunct (क्ष) is one. Decided 2026-11-21.
+                             # The rule is app/textlen.py; the .NET server uses the same one.
+  max_emoji: 1               # per field: the headline may lead with one, the summary may hold one
+  min_sentence_ratio: 0.5    # a sentence-boundary cut must keep at least this share of the limit,
+                             # otherwise the cut falls back to a word boundary + ellipsis
+
+retries:
+  shorten: 1                 # extra attempts when the summary is over max_chars
+  lengthen: 1                # extra attempts when it is under limits.lengthen_below (0 = off). The
+                             # longer answer is kept only if it IS longer; else the first one.
+  invalid_output: 1          # extra attempts when the output does not parse (rare with the grammar)
+  language: 1                # extra attempts when the Bite came back in another script than its
+                             # language: a Hindi or Tamil article's Bite in Latin letters
+                             # (or the reverse). Qwen3.5 2B did this on 2 of 3 Hindi articles.
+  repeats: 1                 # a fresh attempt when the model looped - the same point written again
+                             # and again (qwen3.5:2b, about 1 Tamil Bite in 6-8) - sent with
+                             # llm.loop_presence_penalty and kept only if it gives a longer Bite.
+  facts: 1                   # Advanced Bite: extra attempts when it uses too few of the article's
+                             # figures or has a number that is not in the article. The new answer
+                             # is kept only if it is better on those two counts.
+
+# Advanced Bite: an option on any format, for articles where the plain Bite came out "about"
+# the topic and left out the numbers. The model copies the facts first, then writes around them.
+advanced:
+  body_tokens: 1400          # article head sent to the model (input.body_tokens is the normal one)
+  extra_output_tokens: 300   # added to llm.max_tokens: the facts list is written first
+  min_figures: 5             # figures the Bite should carry (all of them if the article has fewer)
+
+input:
+  max_body_chars: 100000     # refuse anything bigger outright (a 20,000-char article is normal)
+  body_tokens: 700           # head of the article sent to the model (context.md: 500-800, TBD)
+  tail_tokens: 120           # end of the article, where the call to action usually is. 0 = off
+  heading_tokens: 80         # budget for the list of section headings
+  title_tokens: 60
+  # Token estimate used to cut the input without a tokenizer round-trip, a little on the safe
+  # (high) side. Measured on Qwen3.5's tokenizer, 2026-12-10, characters (no spaces) per token:
+  # English 3.0, Hinglish 2.75, Hindi 1.8, Tamil 1.74, Urdu 1.66, Bengali 1.6, Marathi 1.52.
+  # "other" covers every script but Latin and Devanagari: Tamil, Bengali, Urdu, Gujarati...
+  latin_chars_per_token: 3.5
+  devanagari_chars_per_token: 1.8
+  other_chars_per_token: 1.8
+
+llm:
+  # Ollama. On the VPS it runs in Docker next to the API (deploy/docker-compose.yml), which sets
+  # LLM_BASE_URL and LLM_MODEL; on a laptop, bite_service/.env does. Never public.
+  base_url: http://127.0.0.1:11434
+  model: bonc-bg-ai                 # the Ollama name of BONC B&G AI: qwen3.5:2b (Q8_0) + deploy/bite.Modelfile
+  name: BONC B&G AI                 # the model's name everywhere it is shown: Data.Result.Model, /ready "model"
+  temperature: 0.3
+  max_tokens: 900            # a cap against runaway output, not a target. Hindi costs far more
+                             # tokens per character than English (measured: ~1 token per
+                             # Devanagari character on qwen2.5), and 450 cut Hindi summaries off
+                             # mid-sentence. If the cap is still hit, the text written so far is
+                             # kept up to its last full sentence (warning model_stopped_early).
+  connect_timeout_sec: 5
+  first_token_timeout_sec: 120   # prompt processing on CPU: ~1,300 tokens at ~40 tok/s is ~35 s
+  total_timeout_sec: 360     # one model call. Q8_0 writes ~1.8x slower than q4_K_M on a CPU
+                             # (laptop, 6 threads: 15.7 vs 27.8 tok/s); a Hindi Advanced Bite is
+                             # up to ~1,100 tokens, ~3 min at the VPS's expected ~6 tok/s.
+  # Passed through to the model server's /v1/chat/completions. Thinking off: it only costs time
+  # for a summary.
+  #   - Ollama (Qwen3.5): `reasoning_effort: none` is what works. Measured 2026-12-10: without it
+  #     the model spent all 600 tokens thinking and returned no answer; Ollama's own
+  #     `think: false` is ignored on this OpenAI-compatible endpoint, and a Modelfile cannot set it.
+  #   - chat_template_kwargs / cache_prompt: the same switch for llama.cpp's llama-server, kept
+  #     so the service can still be pointed at one. Each server ignores the other's fields.
+  # Only for the `repeats` retry. Normal requests keep the Modelfile's presence_penalty 0, which
+  # kept more of the article's figures (deploy/bite.Modelfile).
+  loop_presence_penalty: 1.5
+  extra_body:
+    reasoning_effort: none
+    chat_template_kwargs:
+      enable_thinking: false
+    cache_prompt: true
+
+queue:
+  max_waiting: 20            # jobs waiting behind the running one before new ones are refused (503)
+  job_ttl_sec: 900           # how long a finished job can still be read or streamed
+  heartbeat_sec: 15          # SSE comment line so proxies do not close an idle stream
+
+source_types: [article, network_article, post, group_post]
+
+read_time:
+  words_per_minute: 200
+  step_sec: 5
+  minimum_sec: 5
+
+prompt_file: config/prompts/bite_summary.yaml

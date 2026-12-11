@@ -1,0 +1,225 @@
+"""Multilingual Bites: an article in any language gets its Bite in that same language. Script
+and language detection, and the checks that keep the Bite in its article's language."""
+import json
+
+import pytest
+
+from app.config import Settings
+from app.facts import numbers
+from app.language import LANGUAGES, describe, detect, reads_as_english
+from app.llm import ScriptedClient
+from app.summarizer import Article, Summarizer, numbers_not_in_source
+from app.textlen import script_of
+
+TAMIL = ("2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் நிறுவனத்தைத் தொடங்கினோம். இன்று எங்களிடம் 210 "
+         "பணியாளர்கள் உள்ளனர், மாதம் 3.2 லட்சம் மீட்டர் துணியை உற்பத்தி செய்கிறோம். ") * 12
+HINDI = ("हमारी कंपनी GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला। इसमें 120 लोग काम करते हैं "
+         "और रोज़ 4.5 टन पैकेजिंग बनती है। ") * 12
+
+
+def answer(headline, summary):
+    return json.dumps({"headline": headline, "summary": summary})
+
+
+def make(answers):
+    settings = Settings()
+    settings.retries.language = 1
+    client = ScriptedClient(answers)
+    return Summarizer(settings, client), client
+
+
+# -- scripts and languages ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,script", [
+    ("எங்கள் இரண்டாவது ஆலை", "tamil"), ("আমাদের নতুন গুদাম", "bengali"),
+    ("ਸਾਡਾ ਨਵਾਂ ਪਲਾਂਟ", "gurmukhi"), ("અમારો નવો પ્લાન્ટ", "gujarati"),
+    ("ನಮ್ಮ ಹೊಸ ಘಟಕ", "kannada"), ("మా కొత్త ప్లాంట్", "telugu"), ("ഞങ്ങളുടെ പുതിയ പ്ലാന്റ്", "malayalam"),
+    ("ଆମର ନୂଆ କାରଖାନା", "oriya"), ("ہمارا نیا کارخانہ", "arabic"), ("Наш новый завод", "cyrillic"),
+    ("我们的新工厂", "cjk"), ("हमारा नया प्लांट", "devanagari"), ("Our new plant", "latin"),
+    ("Humne नया plant शुरू kiya", "mixed"), ("120 / 45%", "unknown"),
+])
+def test_script_of_tells_the_major_scripts_apart(text, script):
+    assert script_of(text) == script
+
+
+@pytest.mark.parametrize("text,code", [
+    ("हमने 2018 में इंदौर में यूनिट शुरू की और आज हम 11 राज्यों में हैं।", "hi"),
+    ("आम्ही २०२१ मध्ये संस्था सुरू केली आणि आज संस्थेचे ८५० सभासद आहेत.", "mr"),
+    ("We opened our second plant in Pune and the team is now 120 people.", "en"),
+    ("TechFab ne Ahmedabad mein naya unit shuru kiya hai aur 45 logon ko job mili hai.", "hi-Latn"),
+    ("எங்கள் இரண்டாவது ஆலை", "ta"), ("আমাদের নতুন গুদাম", "bn"), ("ہم نے نیا کارخانہ کھولا ہے", "ur"),
+])
+def test_detect_names_the_language(text, code):
+    assert detect(text).code == code
+
+
+def test_detect_does_not_guess_what_it_cannot_tell():
+    assert detect("Nous avons ouvert une usine") is None          # Latin, but not English
+    assert detect("نحن فتحنا مصنعا جديدا") is None                  # Arabic, not Urdu
+    assert detect("Наш новый завод") is None
+    assert detect("") is None
+
+
+def test_prompt_names():
+    assert LANGUAGES["ta"].prompt_name == "Tamil, written in Tamil script"
+    assert LANGUAGES["en"].prompt_name == "English"
+    assert "Latin letters" in LANGUAGES["hi-Latn"].prompt_name
+    assert describe(None, "cyrillic") == "the article's own language, written in Cyrillic script"
+
+
+def test_figures_in_any_digit_system_match():
+    assert numbers("২৬ কোটি, ১৮%") == {"26", "18"}
+    assert numbers("12,000 روپے") == numbers("۱۲٬۰۰۰ روپے") == numbers("١٢٬٠٠٠") == {"12000"}
+    assert numbers("3.2 லட்சம்") == {"3.2"}
+    assert numbers_not_in_source("আয় ২৬ কোটি টাকা", "revenue of 26 crore") == []
+
+
+# -- the summarizer ----------------------------------------------------------------------------
+
+def test_a_tamil_bite_in_english_is_rewritten_in_tamil():
+    english = answer("New plant", "We opened a plant in Coimbatore in 2016 with 6 looms.")
+    tamil = answer("புதிய ஆலை", "2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் தொடங்கினோம்.")
+    s, client = make([english, tamil])
+    events = []
+    r = s.summarize(Article(title="", body=TAMIL), on_event=lambda k, d: events.append((k, d)))
+    assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
+    assert "Tamil, written in Tamil script" in client.calls[1][-1]["content"]
+    assert r.Script == "tamil" and r.Language == "ta"
+    assert not any(w["Code"] == "script_mismatch" for w in r.Warnings)
+
+
+def test_hashtags_come_from_the_key_terms_when_the_model_translated_them_all():
+    bengali = ("দার্জিলিং চা এখন সরাসরি ইউরোপে যায়। আমরা শিলিগুড়িতে ৪২০ টন চা প্যাক করি এবং রপ্তানি করি। ") * 12
+    s, _ = make([json.dumps({"headline": "দার্জিলিং চা", "summary": "দার্জিলিং চা এখন সরাসরি ইউরোপে যায়।",
+                             "key_terms": ["দার্জিলিং", "ইউরোপ", "রপ্তানি", "Mars"],
+                             "hashtags": ["#DargilingChai", "#ExportBusiness"]})])
+    r = s.summarize(Article(title="", body=bengali))
+    assert r.KeyTerms == ["দার্জিলিং", "ইউরোপ", "রপ্তানি"]
+    assert r.Hashtags == ["#দার্জিলিং", "#ইউরোপ", "#রপ্তানি"]
+
+
+def test_the_system_prompt_asks_for_the_articles_own_language():
+    s, client = make([answer("नया प्लांट", "GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला। "
+                                           "इसमें 120 लोग काम करते हैं और रोज़ 4.5 टन पैकेजिंग बनती है।")])
+    r = s.summarize(Article(title="", body=HINDI))
+    assert "Write in the SAME language and script as the article, never translate" in client.calls[0][0]["content"]
+    assert r.Language == "hi" and r.Script == "devanagari" and r.Attempts == 1
+
+
+def test_a_short_article_reports_its_language():
+    s, _ = make([json.dumps({"key_terms": ["इंदौर"], "hashtags": ["#इंदौर"]})])
+    r = s.summarize(Article(title="भर्ती", body="हमने इंदौर में नई यूनिट शुरू की है। आवेदन 30 नवंबर तक करें।"))
+    assert r.Source == "original" and r.Language == "hi"
+
+
+def test_an_english_headline_on_a_hindi_bite_is_retried():
+    first = answer("GreenPack opens second Pune plant", "GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला।")
+    fixed = answer("पुणे में GreenPack का दूसरा प्लांट", "GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला।")
+    s, _ = make([first, fixed])
+    events = []
+    r = s.summarize(Article(title="", body=HINDI), on_event=lambda k, d: events.append((k, d)))
+    assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
+    assert r.Headline.startswith("पुणे") and not any(w["Code"] == "script_mismatch" for w in r.Warnings)
+
+
+def test_repeated_points_are_dropped():
+    from app.formats import get_format
+    same = "২০২৪ সালে জার্মানি ও নেদারল্যান্ডসের ক্রেতাদের সাথে সরাসরি চুক্তি স্বাক্ষর করা হয়েছে।"
+    text = get_format("highlights").compose(
+        {"points": ["প্রথম কথা: চায়ের দাম ১৮% বেড়েছে।", same, same, same + " ", "নতুন গুদামে ৪০টি চাকরি হবে।"]},
+        lambda t: t.strip())
+    assert text.count(same) == 1 and text.count("\n") == 2
+
+
+def _points(*points):
+    return json.dumps({"headline": "தறி ஆலை", "points": list(points)})
+
+
+LOOP = _points(*["2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் நிறுவனத்தைத் தொடங்கினோம்."] * 6)
+GOOD = _points("2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் நிறுவனத்தைத் தொடங்கினோம்.",
+               "இன்று எங்களிடம் 210 பணியாளர்கள் உள்ளனர்.",
+               "மாதம் 3.2 லட்சம் மீட்டர் துணியை உற்பத்தி செய்கிறோம்.")
+
+
+def test_looping_points_get_a_fresh_attempt_with_a_presence_penalty():
+    s, client = make([LOOP, GOOD])
+    s.settings.retries.lengthen = 0
+    events = []
+    r = s.summarize(Article(title="", body=TAMIL, format="highlights"), on_event=lambda k, d: events.append((k, d)))
+    assert ("reset", {"Attempt": 2, "Reason": "repeated_points"}) in events
+    assert client.presence_penalties == [None, 1.5]
+    assert client.calls[1] == client.calls[0]          # from the article again, not a follow-up turn
+    assert r.Summary.count("•") == 3
+
+
+def test_a_loop_retry_that_is_no_longer_is_not_kept():
+    s, client = make([GOOD, LOOP])
+    s.settings.retries.lengthen = 0
+    r = s.summarize(Article(title="", body=TAMIL, format="highlights"))
+    assert r.Attempts == 1 and client.presence_penalties == [None]   # 3 distinct points: no loop
+    s, client = make([_points(*["2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் தொடங்கினோம்."] * 3,
+                              "இன்று 210 பணியாளர்கள் உள்ளனர்."), LOOP])
+    s.settings.retries.lengthen = 0
+    r = s.summarize(Article(title="", body=TAMIL, format="highlights"))
+    assert r.Attempts == 2 and r.Summary.count("•") == 2       # the first answer (minus repeats) stays
+
+
+# -- Hinglish -> English (same script, so the script check cannot see it) ---------------------
+
+HINGLISH = ("Dosto, humari company TechFab Solutions ne Ahmedabad mein naya CNC unit start kar diya hai. "
+            "Is unit mein 18 CNC machines hain aur 45 logon ko direct job mili hai. FY26 mein humara "
+            "turnover 22 crore cross kar gaya. ") * 6
+# What qwen3.5:2b wrote for the Hinglish sample, and what a Hinglish Bite looks like.
+ENGLISH_BITE = ("TechFab Solutions launched a new CNC machining unit in Ahmedabad with 18 machines and 45 "
+                "direct jobs. With 6 OEM clients, FY26 turnover crossed 22 crore.")
+HINGLISH_BITE = ("TechFab Solutions ne Ahmedabad mein naya CNC machining unit shuru kiya jisme 18 CNC machines "
+                 "aur 45 logon ko direct job mili hai. FY26 mein company ne 22 crore turnover cross kiya.")
+
+
+def test_reads_as_english():
+    assert reads_as_english(ENGLISH_BITE)
+    assert not reads_as_english(HINGLISH_BITE)
+    # English business words in a Hinglish sentence are normal Hinglish.
+    assert not reads_as_english("Is quarter mein humara revenue and profit dono badhe, aur team 120 ki hai.")
+    assert not reads_as_english("TechFab opens CNC unit in Ahmedabad")       # too little to tell
+
+
+def test_a_hinglish_bite_in_english_is_rewritten_in_hinglish():
+    s, client = make([answer("TechFab opens a new CNC unit", ENGLISH_BITE),
+                      answer("TechFab ka naya CNC unit", HINGLISH_BITE)])
+    events = []
+    r = s.summarize(Article(title="", body=HINGLISH), on_event=lambda k, d: events.append((k, d)))
+    assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
+    # A fresh attempt from the article, not a follow-up: the English answer is not in it, and the
+    # original request carries a reminder of the article's language.
+    first, second = client.calls
+    assert len(second) == len(first) and all(m["role"] != "assistant" for m in second)
+    assert second[-1]["content"].startswith(first[-1]["content"])
+    assert "Hinglish (Hindi written in Latin letters" in second[-1]["content"]
+    assert ENGLISH_BITE not in json.dumps(second, ensure_ascii=False)
+    assert r.Summary == HINGLISH_BITE and r.Language == "hi-Latn"
+    assert not any(w["Code"] in ("script_mismatch", "language_mismatch") for w in r.Warnings)
+
+
+def test_a_hinglish_bite_still_in_english_is_flagged():
+    s, _ = make([answer("TechFab unit", ENGLISH_BITE), answer("TechFab unit", ENGLISH_BITE)])
+    r = s.summarize(Article(title="", body=HINGLISH))
+    assert r.Attempts == 2
+    assert {"Code": "language_mismatch", "Values": ["hi-Latn", "en"]} in r.Warnings
+
+
+def test_an_english_article_in_english_is_not_retried():
+    english = ("We opened our second plant in Pune and the team is now 120 people. The plant makes "
+               "4.5 tonnes of packaging a day for the food industry. ") * 6
+    s, _ = make([answer("Second Pune plant", ENGLISH_BITE)])
+    r = s.summarize(Article(title="", body=english))
+    assert r.Attempts == 1 and r.Language == "en"
+    assert not any(w["Code"] == "language_mismatch" for w in r.Warnings)
+
+
+def test_a_script_mismatch_is_still_fixed_as_a_follow_up():
+    english = answer("New plant", "We opened a plant in Coimbatore in 2016 with 6 looms.")
+    tamil = answer("புதிய ஆலை", "2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் தொடங்கினோம்.")
+    s, client = make([english, tamil])
+    s.summarize(Article(title="", body=TAMIL))
+    assert client.calls[1][-2]["role"] == "assistant"         # the Tamil retry sees its answer

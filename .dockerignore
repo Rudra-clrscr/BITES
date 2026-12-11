@@ -1,0 +1,15 @@
+# The image needs bite_service/ (minus tests and local files) and deploy/gunicorn.conf.py only.
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+# Local settings: DEMO_PAGE=1 and a laptop model URL must never reach the server image.
+**/.env
+deploy/.env
+data
+design
+contracts
+bite_service/tests
+bite_service/scripts
+**/*.gguf
+**/*.log

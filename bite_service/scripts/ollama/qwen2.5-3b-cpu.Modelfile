@@ -1,0 +1,12 @@
+# qwen2.5:3b kept off the GPU, so local runs are closer to the CPU-only Contabo VPS.
+# Same weights as qwen2.5:3b (Ollama shares them, so this takes no extra disk space).
+#
+#   ollama create qwen2.5:3b-cpu -f scripts/ollama/qwen2.5-3b-cpu.Modelfile
+#   then LLM_MODEL=qwen2.5:3b-cpu in bite_service/.env
+#
+# A laptop CPU is not the Contabo CPU: use this for a feel of the speed, and
+# deploy/bench.sh on the real box for numbers.
+FROM qwen2.5:3b
+
+# 0 layers on the GPU: everything on the CPU.
+PARAMETER num_gpu 0

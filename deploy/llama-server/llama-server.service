@@ -1,0 +1,47 @@
+# systemd unit for llama.cpp's llama-server on the Bite model VPS.
+#
+#   install -m 644 deploy/llama-server.service /etc/systemd/system/
+#   install -m 644 deploy/llama-server.env /etc/bonc/llama-server.env   # then edit
+#   systemctl daemon-reload && systemctl enable --now llama-server
+#   curl -s 127.0.0.1:8080/health          # {"status":"ok"} once the model has loaded
+#
+# It listens on 127.0.0.1 ONLY. Nothing outside this box may reach it; the Bite API on the same
+# box is its one client. Do not change --host, and do not open 8080 in the firewall.
+#
+# VERIFY THE FLAGS against the installed build (`llama-server --help`) before the first start:
+# llama.cpp renames flags between releases, and an unknown flag stops the server.
+
+[Unit]
+Description=llama.cpp server for BONC Bite summaries
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=llama
+Group=llama
+EnvironmentFile=/etc/bonc/llama-server.env
+ExecStart=/opt/llama.cpp/build/bin/llama-server \
+    --model ${LLAMA_MODEL} \
+    --alias ${LLAMA_ALIAS} \
+    --host 127.0.0.1 --port 8080 \
+    --ctx-size ${LLAMA_CTX} \
+    --parallel 1 \
+    --threads ${LLAMA_THREADS} \
+    --threads-batch ${LLAMA_THREADS_BATCH} \
+    --jinja \
+    --reasoning-budget 0 \
+    --no-webui
+Restart=on-failure
+RestartSec=5
+# Loading a ~5 GB model from a cold VPS disk can take a minute.
+TimeoutStartSec=300
+Nice=0
+# The model is read-only; nothing else needs writing.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

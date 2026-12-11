@@ -1,0 +1,126 @@
+{
+  "description": "Shared test vectors for the Bite length rule (750 summary / 80 headline). Both the Python summarizer and the .NET server must reproduce every row's 'length'.",
+  "rule": "Visible characters inside the words. Split into extended grapheme clusters (UAX #29); a cluster ending in a linking virama (U+094D U+09CD U+0ACD U+0B4D U+0C4D U+0D4D, optionally followed by combining marks or ZWJ) is joined with the next cluster when that one starts with a letter; clusters made only of White_Space characters count 0, every other one counts 1.",
+  "vectors": [
+    {
+      "note": "ascii: spaces are not counted",
+      "text": "Hello world",
+      "length": 10
+    },
+    {
+      "note": "latin combining acute (e + U+0301) is one",
+      "text": "Cafe\u0301",
+      "length": 4
+    },
+    {
+      "note": "precomposed \u00e9",
+      "text": "Caf\u00e9",
+      "length": 4
+    },
+    {
+      "note": "conjunct ksha is one (1 cluster under Unicode 15.1, 2 before)",
+      "text": "\u0915\u094d\u0937",
+      "length": 1
+    },
+    {
+      "note": "namaste: na ma ste",
+      "text": "\u0928\u092e\u0938\u094d\u0924\u0947",
+      "length": 3
+    },
+    {
+      "note": "namaste duniya: 3 + 3, the space is free",
+      "text": "\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e",
+      "length": 6
+    },
+    {
+      "note": "jnana: jnaa na",
+      "text": "\u091c\u094d\u091e\u093e\u0928",
+      "length": 2
+    },
+    {
+      "note": "three-consonant conjunct stra",
+      "text": "\u0938\u094d\u0924\u094d\u0930\u0940",
+      "length": 1
+    },
+    {
+      "note": "explicit halant with ZWNJ shows two characters and counts two",
+      "text": "\u0915\u094d\u200c\u0937",
+      "length": 2
+    },
+    {
+      "note": "half form with ZWJ joins",
+      "text": "\u0915\u094d\u200d\u0937",
+      "length": 1
+    },
+    {
+      "note": "Tamil virama does not join",
+      "text": "\u0b95\u0bcd\u0bb7",
+      "length": 2
+    },
+    {
+      "note": "Hindi sentence with danda",
+      "text": "\u0939\u092e\u0928\u0947 \u0928\u092f\u093e \u092a\u094d\u0932\u093e\u0902\u091f \u0936\u0941\u0930\u0942 \u0915\u093f\u092f\u093e\u0964",
+      "length": 12
+    },
+    {
+      "note": "ZWJ family emoji",
+      "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+      "length": 1
+    },
+    {
+      "note": "flag of India",
+      "text": "\ud83c\uddee\ud83c\uddf3",
+      "length": 1
+    },
+    {
+      "note": "thumbs up with skin tone",
+      "text": "\ud83d\udc4d\ud83c\udffd",
+      "length": 1
+    },
+    {
+      "note": "heart with VS16",
+      "text": "\u2764\ufe0f",
+      "length": 1
+    },
+    {
+      "note": "keycap one",
+      "text": "1\ufe0f\u20e3",
+      "length": 1
+    },
+    {
+      "note": "rupee amount: digits and commas count",
+      "text": "\u20b95,00,000",
+      "length": 9
+    },
+    {
+      "note": "line breaks are free",
+      "text": "a\r\nb\n\nc",
+      "length": 3
+    },
+    {
+      "note": "tabs and no-break spaces are free",
+      "text": "a\tb\u00a0c\u2003d",
+      "length": 4
+    },
+    {
+      "note": "punctuation counts",
+      "text": "Hi, there!",
+      "length": 9
+    },
+    {
+      "note": "headline with leading emoji",
+      "text": "\ud83d\ude80 GreenPack raises \u20b912 crore",
+      "length": 24
+    },
+    {
+      "note": "Hinglish",
+      "text": "Humne Pune mein naya plant start kiya, 120 logon ko job mili.",
+      "length": 50
+    },
+    {
+      "note": "only spaces",
+      "text": "   \n ",
+      "length": 0
+    }
+  ]
+}

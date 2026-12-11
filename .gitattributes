@@ -1,0 +1,8 @@
+* text=auto
+# Run on the Linux VPS: keep Unix line endings in every checkout.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.Modelfile text eol=lf
+deploy/** text eol=lf
+*.jpeg binary
+*.png binary

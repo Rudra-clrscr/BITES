@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+# Bake-off and smoke-test output contains article text.
+data/
+*.gguf
+# Design screenshots of the BONC app (unreleased screens): kept local.
+design/

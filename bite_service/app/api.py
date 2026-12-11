@@ -1,0 +1,637 @@
+"""HTTP API for the .NET server. Nothing else should be able to reach it.
+
+    POST   /v1/bite/jobs                 start a summary (or get the original back at once)
+    GET    /v1/bite/jobs/<id>            where a job is, its partial text, its result
+    GET    /v1/bite/jobs/<id>/stream     the same as Server-Sent Events, live
+    DELETE /v1/bite/jobs/<id>            cancel (the author left the preview)
+    POST   /v1/bite/measure              the length rule applied to a headline/summary
+    GET    /health  /ready
+    GET    /docs  /openapi.yaml          Swagger UI and the OpenAPI spec (always on)
+    GET    /demo  /demo/samples.json     developer demo, only with DEMO_PAGE=1
+    GET    /bonc                         BONC-styled demo front end, only with DEMO_PAGE=1
+           /v1/bite/settings, /v1/bite/admin/..., /api/userService/..., likes, views, stats:
+                                         what /bonc needs, only with DEMO_PAGE=1 (see _DEMO_ONLY)
+
+Every JSON response is the company `ApiResponse<T>` envelope - `Success`, `Message`, `Data` -
+exactly as the moderation service sends it, with refusals carrying `Data.code`. The contract
+is contracts/bite_summary_api.md.
+
+WHAT THIS SERVICE DOES NOT DO, because the .NET server does: check that the caller owns the
+article, that the article is approved and published, rate limits per member, storing Bites,
+and checking the length of the author's edits. The article text arrives from the .NET server,
+which loaded it from its own database - never from the app.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+from pathlib import Path
+
+from flask import (Blueprint, Response, current_app, jsonify, redirect, request, send_from_directory,
+                   stream_with_context)
+
+from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
+from app.hashtags import HASHTAG_MAX_CHARS, MAX_HASHTAGS
+from app.hashtags import check as check_hashtags
+from app.jobs import QueueFull
+from app.summarizer import Article, SummaryFailed
+from app.textlen import COUNT_RULE, length, read_time_sec
+
+MAX_FACT_CHARS = 200   # one IncludeFacts item
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+SAMPLES_FILE = Path(__file__).resolve().parent.parent / "scripts" / "samples" / "sample_articles.jsonl"
+# Demo-only routes, served only with DEMO_PAGE=1 and a 404 otherwise:
+#  - mocks of what the .NET server owns (members and login, likes, views, stats), so /bonc
+#    can show them; they are not part of the contract and production never serves them;
+#  - the /bonc Admin tab's knobs (runtime settings, job history, Bite delete). The limits are
+#    in the contract and .NET checks them itself, so they must not change on a real server,
+#    and the job history holds article-derived text.
+_ENGAGEMENT_MOCKS = frozenset({"bite.user_login", "bite.user_list", "bite.user_me", "bite.article_like",
+                               "bite.post_toggle_like", "bite.bite_view", "bite.get_stats",
+                               "bite.get_all_stats"})
+_ADMIN_ENDPOINTS = frozenset({"bite.get_settings", "bite.update_settings", "bite.admin_logs",
+                              "bite.delete_bite"})
+_DEMO_ONLY = _ENGAGEMENT_MOCKS | _ADMIN_ENDPOINTS
+# No token needed: static pages, health checks, and the engagement mocks (they hold nothing
+# secret and the /bonc page calls them without the tester's token). The admin endpoints still
+# need the token when one is set.
+_OPEN_ENDPOINTS = frozenset({"bite.root", "bite.health", "bite.ready", "bite.demo_page", "bite.demo_samples",
+                             "bite.demo_length_js", "bite.bonc_page", "bite.docs_page",
+                             "bite.openapi_spec"}) | _ENGAGEMENT_MOCKS
+
+log = logging.getLogger("bite.api")
+bp = Blueprint("bite", __name__)
+
+MAX_TITLE_CHARS = 1000
+MAX_CONTENT_ID_CHARS = 128
+BODY_FORMATS = ("auto", "html", "text")
+
+
+def _svc():
+    return current_app.extensions["bite"]
+
+
+def _envelope(data, message: str, success: bool = True) -> dict:
+    return {"Success": success, "Message": message, "Data": data}
+
+
+def _error(status: int, code: str, message: str, headers: dict | None = None, **extra):
+    resp = jsonify(_envelope({"code": code, "message": message, **extra}, message, success=False))
+    resp.status_code = status
+    for k, v in (headers or {}).items():
+        resp.headers[k] = v
+    return resp
+
+
+@bp.before_request
+def _require_service_token():
+    if request.endpoint in _DEMO_ONLY and not _svc().settings.demo_page:
+        return _error(404, "not_found", "no such endpoint")
+    # The demo page itself is static and holds no secret: the API calls it makes still carry
+    # the token the tester types in.
+    if request.endpoint in _OPEN_ENDPOINTS:
+        return None
+    token = _svc().settings.service_token
+    if not token:
+        return None
+    scheme, _, value = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(value.strip().encode(), token.encode()):
+        return _error(401, "unauthorized", "a valid bearer token is required to call this endpoint")
+    return None
+
+
+def _parse_article():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return None, _error(400, "invalid_json", "the request body must be a JSON object")
+    settings = _svc().settings
+
+    text = body.get("Body")
+    if "Body" not in body:          # other names callers use for the same field
+        if "ArticleContent" in body:
+            text = body.get("ArticleContent")
+        elif "Content" in body:
+            text = body.get("Content")
+    if not isinstance(text, str) or not text.strip():
+        return None, _error(400, "invalid_field", "Body is required and must be a non-empty string",
+                            field="Body")
+    if len(text) > settings.input.max_body_chars:
+        return None, _error(413, "body_too_large",
+                            f"Body is longer than {settings.input.max_body_chars} characters",
+                            field="Body")
+    title = body.get("Title") or ""
+    if not isinstance(title, str) or len(title) > MAX_TITLE_CHARS:
+        return None, _error(400, "invalid_field",
+                            f"Title must be a string of at most {MAX_TITLE_CHARS} characters", field="Title")
+    fmt = body.get("BodyFormat") or "auto"
+    if fmt not in BODY_FORMATS:
+        return None, _error(400, "invalid_field", f"BodyFormat must be one of {', '.join(BODY_FORMATS)}",
+                            field="BodyFormat")
+    source_type = body.get("SourceType") or "article"
+    if source_type not in settings.source_types:
+        return None, _error(400, "invalid_field",
+                            f"SourceType must be one of {', '.join(settings.source_types)}", field="SourceType")
+    content_id = body.get("ContentId")
+    if content_id is not None:
+        if isinstance(content_id, bool) or not isinstance(content_id, (str, int)):
+            return None, _error(400, "invalid_field", "ContentId must be a string or an integer",
+                                field="ContentId")
+        content_id = str(content_id).strip() or None
+        if content_id and len(content_id) > MAX_CONTENT_ID_CHARS:
+            return None, _error(400, "invalid_field", "ContentId is too long", field="ContentId")
+    bite_format = body.get("Format") or DEFAULT_FORMAT
+    if not isinstance(bite_format, str) or bite_format not in FORMATS:
+        return None, _error(400, "invalid_field", f"Format must be one of {', '.join(FORMATS)}",
+                            field="Format")
+    advanced = body.get("Advanced", False)
+    if advanced is None:
+        advanced = False
+    if not isinstance(advanced, bool):
+        return None, _error(400, "invalid_field", "Advanced must be true or false", field="Advanced")
+    include = body.get("IncludeFacts") or []
+    if (not isinstance(include, list) or len(include) > MAX_FACTS
+            or not all(isinstance(f, str) and 0 < len(f.strip()) <= MAX_FACT_CHARS for f in include)):
+        return None, _error(400, "invalid_field",
+                            f"IncludeFacts must be a list of at most {MAX_FACTS} non-empty strings "
+                            f"of at most {MAX_FACT_CHARS} characters", field="IncludeFacts")
+    include = tuple(dict.fromkeys(" ".join(f.split()) for f in include))
+    return Article(title=title, body=text, body_format=fmt, source_type=source_type,
+                   content_id=content_id, format=bite_format, advanced=advanced or bool(include),
+                   include_facts=include), None
+
+
+def _with_urls(data: dict) -> dict:
+    data["StreamUrl"] = f"/v1/bite/jobs/{data['JobId']}/stream"
+    return data
+
+
+_FAILURE_HTTP_STATUS = {
+    "empty_article": 422,
+    "invalid_output": 422,
+    "empty_summary": 422,
+    "unavailable": 503,
+    "timeout": 504,
+    "bad_response": 502,
+    "cancelled": 409,
+    "internal_error": 500,
+}
+
+
+@bp.post("/v1/bite/jobs")
+def create_job():
+    """THE endpoint that creates a Bite. Two ways to get the result:
+
+    - default: 202 with the queued job; follow it with the stream (or poll) - for the app, which
+      shows the Bite being written live;
+    - `"Wait": true`: the response comes when the Bite is done, 200 with `Data.Result` filled
+      in, or the failure as an error (502/503/504/422) - for a caller that wants one round trip.
+    """
+    article, err = _parse_article()
+    if err:
+        return err
+    wait = (request.get_json(silent=True) or {}).get("Wait", False)
+    if wait is None:
+        wait = False
+    if not isinstance(wait, bool):
+        return _error(400, "invalid_field", "Wait must be true or false", field="Wait")
+    svc = _svc()
+    queue = svc.queue
+    try:
+        if wait:
+            job = queue.submit_and_wait(article, timeout=max(60.0, float(svc.settings.llm.total_timeout_sec) * 3.0))
+            created = True
+        else:
+            job, created = queue.submit(article)
+    except SummaryFailed as e:
+        return _error(422, e.code, e.message)
+    except QueueFull:
+        retry = max(30, int(queue.stats()["AverageJobSec"]))
+        return _error(503, "queue_full", "the summarizer is at capacity; try again shortly, or write "
+                      "the Bite by hand", headers={"Retry-After": str(retry)})
+    data = _with_urls(queue.snapshot(job))
+    if wait:
+        if not job.done:
+            return _error(504, "timeout", "timed out waiting for the Bite; it is still queued or running",
+                          JobId=job.id, StreamUrl=data["StreamUrl"])
+        if job.status != "succeeded":
+            job_err = job.error or {}
+            code = job_err.get("code", "internal_error")
+            return _error(_FAILURE_HTTP_STATUS.get(code, 500), code, job_err.get("message", "could not create the Bite"))
+        source = (data["Result"] or {}).get("Source")
+        return jsonify(_envelope(data, "Bite ready: the article is short enough to use as it is."
+                                 if source == "original" else "Bite ready.")), 200
+    if job.status == "succeeded":
+        return jsonify(_envelope(data, "Bite ready: the article is short enough to use as it is.")), 200
+    msg = "Job queued." if created else "A job for this content is already in progress."
+    return jsonify(_envelope(data, msg)), 202
+
+
+def _job_or_404(job_id: str):
+    job = _svc().queue.get(job_id)
+    if job is None:
+        return None, _error(404, "job_not_found", "no such job (it may have expired or the service restarted)")
+    return job, None
+
+
+@bp.get("/v1/bite/jobs/<job_id>")
+def get_job(job_id: str):
+    job, err = _job_or_404(job_id)
+    if err:
+        return err
+    return jsonify(_envelope(_with_urls(_svc().queue.snapshot(job)), f"Job {job.status}.")), 200
+
+
+@bp.delete("/v1/bite/jobs/<job_id>")
+def cancel_job(job_id: str):
+    job, err = _job_or_404(job_id)
+    if err:
+        return err
+    _svc().queue.cancel(job_id)
+    return jsonify(_envelope(_with_urls(_svc().queue.snapshot(job)), "Cancellation requested.")), 200
+
+
+def _sse(event) -> str:
+    return f"id: {event.seq}\nevent: {event.kind}\ndata: {json.dumps(event.data, ensure_ascii=False)}\n\n"
+
+
+@bp.get("/v1/bite/jobs/<job_id>/stream")
+def stream_job(job_id: str):
+    job, err = _job_or_404(job_id)
+    if err:
+        return err
+    raw_after = request.headers.get("Last-Event-ID") or request.args.get("after") or "0"
+    try:
+        after = max(0, int(raw_after))
+    except ValueError:
+        return _error(400, "invalid_field", "Last-Event-ID / after must be an integer", field="after")
+    queue = _svc().queue
+    heartbeat = _svc().settings.queue.heartbeat_sec
+
+    def generate():
+        nonlocal after
+        yield "retry: 3000\n\n"
+        while True:
+            events = queue.wait_events(job, after, timeout=heartbeat)
+            for event in events:
+                yield _sse(event)
+                after = event.seq
+            if job.done and after >= len(job.events):
+                return
+            if not events:
+                yield ": keep-alive\n\n"
+
+    headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
+    return Response(stream_with_context(generate()), mimetype="text/event-stream", headers=headers)
+
+
+@bp.post("/v1/bite/measure")
+def measure():
+    """The length rule applied to a headline and summary, for the demo's "Publish" button and
+    for the .NET team to cross-check their implementation against. The .NET server must still
+    run the check itself on every save; calling this on the save path would make edits depend
+    on the model VPS being up."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error(400, "invalid_json", "the request body must be a JSON object")
+    lim, rt = _svc().settings.limits, _svc().settings.read_time
+    out = {"CountRule": COUNT_RULE}
+    ok = True
+    for name, limit in (("Headline", lim.headline_max_chars), ("Summary", lim.max_chars)):
+        value = body.get(name, "")
+        if not isinstance(value, str):
+            return _error(400, "invalid_field", f"{name} must be a string", field=name)
+        value = value.strip()
+        n = length(value)
+        field_ok = 0 < n <= limit
+        ok = ok and field_ok
+        out[name] = {"Length": n, "Max": limit, "Ok": field_ok}
+    out["ReadTimeSec"] = read_time_sec(body.get("Summary", "").strip(), words_per_minute=rt.words_per_minute,
+                                       step_sec=rt.step_sec, minimum_sec=rt.minimum_sec)
+    if "Hashtags" in body:
+        # Optional: hashtags are their own field and never count towards the 750.
+        out["Hashtags"] = check_hashtags(body["Hashtags"])
+        ok = ok and out["Hashtags"]["Ok"]
+    out["Ok"] = ok
+    msg = "Within the limits." if ok else "Over a limit, or empty."
+    return jsonify(_envelope(out, msg)), 200
+
+
+@bp.get("/v1/bite/settings")
+def get_settings():
+    svc = _svc()
+    lim = svc.settings.limits
+    rt = svc.settings.read_time
+    q = svc.settings.queue
+    data = {
+        "limits": {
+            "max_chars": lim.max_chars,
+            "target_chars": lim.target_chars,
+            "min_chars": lim.min_chars,
+            "lengthen_below": lim.lengthen_below,
+            "headline_max_chars": lim.headline_max_chars,
+            "max_emoji": lim.max_emoji,
+            "min_sentence_ratio": lim.min_sentence_ratio,
+            "count_rule": COUNT_RULE,
+            "max_hashtags": MAX_HASHTAGS,
+            "hashtag_max_chars": HASHTAG_MAX_CHARS,
+        },
+        "formats": [{"id": f.id, "label": f.label} for f in FORMATS.values()],
+        "default_format": DEFAULT_FORMAT,
+        "advanced": {
+            "label": "Advanced Bite",
+            "body_tokens": svc.settings.advanced.body_tokens,
+            "min_figures": svc.settings.advanced.min_figures,
+            "max_facts": MAX_FACTS,
+        },
+        "read_time": {
+            "words_per_minute": rt.words_per_minute,
+            "step_sec": rt.step_sec,
+            "minimum_sec": rt.minimum_sec,
+        },
+        "queue": {
+            "max_waiting": q.max_waiting,
+            "job_ttl_sec": q.job_ttl_sec,
+            "heartbeat_sec": q.heartbeat_sec,
+        },
+        "llm": {
+            "model": svc.settings.llm.name,
+            "temperature": svc.settings.llm.temperature,
+        },
+        "prompt_version": svc.summarizer.prompts.version,
+    }
+    return jsonify(_envelope(data, "Current Bite settings.")), 200
+
+
+# section -> key -> (type, lowest, highest). Anything else in the body is refused.
+_SETTING_RANGES = {
+    "limits": {"max_chars": (int, 50, 10_000), "target_chars": (int, 20, 10_000),
+               "min_chars": (int, 1, 10_000), "lengthen_below": (int, 0, 10_000),
+               "headline_max_chars": (int, 10, 500), "max_emoji": (int, 0, 10),
+               "min_sentence_ratio": (float, 0.1, 1.0)},
+    "read_time": {"words_per_minute": (int, 50, 1_000), "minimum_sec": (int, 0, 600)},
+    "queue": {"max_waiting": (int, 1, 1_000)},
+    "llm": {"temperature": (float, 0.0, 2.0)},
+}
+
+
+@bp.post("/v1/bite/settings")
+def update_settings():
+    """Demo only (DEMO_PAGE=1): the /bonc Admin tab. Every field is checked before any is
+    applied, so a refused request changes nothing. Nothing is saved: a restart goes back to
+    settings.yaml."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error(400, "invalid_json", "the request body must be a JSON object")
+    svc = _svc()
+    targets = {"limits": svc.settings.limits, "read_time": svc.settings.read_time,
+               "queue": svc.settings.queue, "llm": svc.settings.llm}
+    changes: list[tuple[object, str, int | float]] = []
+    for section, ranges in _SETTING_RANGES.items():
+        given = body.get(section) or {}
+        if not isinstance(given, dict):
+            return _error(400, "invalid_field", f"{section} must be an object", field=section)
+        for key, value in given.items():
+            if key not in ranges:
+                return _error(400, "invalid_field", f"{section}.{key} cannot be changed", field=key)
+            kind, lo, hi = ranges[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                return _error(400, "invalid_field", f"{key} must be a number", field=key)
+            try:
+                number = kind(value)
+            except (TypeError, ValueError):
+                return _error(400, "invalid_field", f"{key} must be a number", field=key)
+            if not lo <= number <= hi:
+                return _error(400, "invalid_field", f"{key} must be between {lo} and {hi}", field=key)
+            changes.append((targets[section], key, number))
+
+    lim = svc.settings.limits
+    new = {k: v for obj, k, v in changes if obj is lim}
+    max_chars = new.get("max_chars", lim.max_chars)
+    target = new.get("target_chars", lim.target_chars)
+    if target > max_chars:
+        return _error(400, "invalid_field", f"target_chars must not be above max_chars ({max_chars})",
+                      field="target_chars")
+    # The length range must stay ordered: lengthen_below <= min_chars <= target_chars. Values
+    # not sent follow a lowered target down, so the Admin tab can change the target alone.
+    if "min_chars" in new and new["min_chars"] > target:
+        return _error(400, "invalid_field", f"min_chars must not be above target_chars ({target})",
+                      field="min_chars")
+    min_chars = new.get("min_chars", min(lim.min_chars, target))
+    if "lengthen_below" in new and new["lengthen_below"] > min_chars:
+        return _error(400, "invalid_field", f"lengthen_below must not be above min_chars ({min_chars})",
+                      field="lengthen_below")
+    lengthen_below = new.get("lengthen_below", min(lim.lengthen_below, min_chars))
+    for key, value in (("min_chars", min_chars), ("lengthen_below", lengthen_below)):
+        if key not in new and value != getattr(lim, key):
+            changes.append((lim, key, value))
+
+    for obj, key, value in changes:
+        setattr(obj, key, value)
+    if hasattr(svc.client, "temperature"):
+        # The client copied the temperature when it was built.
+        svc.client.temperature = svc.settings.llm.temperature
+    if changes:
+        log.warning("runtime settings changed (demo): %s",
+                    ", ".join(f"{k}={v}" for _, k, v in changes))
+    return get_settings()
+
+
+@bp.get("/v1/bite/admin/logs")
+def admin_logs():
+    limit_str = request.args.get("limit", "50")
+    try:
+        limit = max(1, min(200, int(limit_str)))
+    except ValueError:
+        limit = 50
+    history = _svc().queue.history(limit=limit)
+    return jsonify(_envelope(history, f"{len(history)} job logs retrieved.")), 200
+
+
+@bp.delete("/v1/bite/admin/bites/<bite_id>")
+def delete_bite(bite_id: str):
+    return jsonify(_envelope({"BiteId": bite_id, "Status": "deleted"}, f"Bite {bite_id} deleted by admin.")), 200
+
+
+# ------------------------------------------------------------------ User Auth & "Login as" (Localhost)
+@bp.post("/api/userService/login")
+@bp.post("/v1/auth/login")
+def user_login():
+    """Login or 'Login as' endpoint matching official BONC Swagger /api/userService/login."""
+    body = request.get_json(silent=True) or {}
+    email = body.get("EmailId") or body.get("email") or body.get("userId")
+    name = body.get("name")
+    role = body.get("role")
+    company = body.get("company")
+    password = body.get("Password") or body.get("password")
+    res = _svc().engagement.login(email_or_id=email, password=password, name=name, role=role, company=company)
+    return jsonify(_envelope(res, "Login successful.")), 200
+
+
+@bp.get("/api/userService/users")
+@bp.get("/v1/auth/users")
+def user_list():
+    users = _svc().engagement.list_users()
+    return jsonify(_envelope(users, f"{len(users)} available users.")), 200
+
+
+@bp.get("/api/userService/me")
+@bp.get("/v1/auth/me")
+def user_me():
+    user = _svc().engagement.get_current_user()
+    return jsonify(_envelope(user, "Current user profile.")), 200
+
+
+# ------------------------------------------------------------------ Like Endpoints (Matching BONC Swagger)
+@bp.post("/api/Article/like/<article_id>")
+@bp.post("/api/Bite/like/<article_id>")
+@bp.post("/v1/bite/<article_id>/like")
+def article_like(article_id: str):
+    """Toggle like on article/bite matching BONC Swagger /api/Article/like/{articleId}."""
+    body = request.get_json(silent=True) or {}
+    user_id = request.args.get("userId") or body.get("userId")
+    res = _svc().engagement.toggle_like(article_id, user_id=user_id)
+    return jsonify(_envelope(res, f"Like toggled for {article_id}.")), 200
+
+
+@bp.post("/api/Post/togglePostLike")
+def post_toggle_like():
+    """Toggle like on a post matching BONC Swagger /api/Post/togglePostLike."""
+    body = request.get_json(silent=True) or {}
+    post_id = request.args.get("postId") or body.get("postId")
+    user_id = request.args.get("userId") or body.get("userId")
+    if not post_id:
+        return _error(400, "invalid_field", "postId is required", field="postId")
+    res = _svc().engagement.toggle_like(post_id, user_id=user_id)
+    return jsonify(_envelope(res, f"Post like toggled for {post_id}.")), 200
+
+
+# ------------------------------------------------------------------ View Endpoints (Brand New)
+@bp.post("/api/Bite/view/<bite_id>")
+@bp.post("/v1/bite/<bite_id>/view")
+@bp.post("/api/Article/view/<bite_id>")
+def bite_view(bite_id: str):
+    """Brand new view tracking endpoint for Bites and Articles."""
+    body = request.get_json(silent=True) or {}
+    user_id = request.args.get("userId") or body.get("userId")
+    res = _svc().engagement.record_view(bite_id, user_id=user_id)
+    return jsonify(_envelope(res, f"View recorded for {bite_id}.")), 200
+
+
+# ------------------------------------------------------------------ Engagement Stats Endpoints
+@bp.get("/v1/bite/<target_id>/stats")
+@bp.get("/api/Bite/stats/<target_id>")
+def get_stats(target_id: str):
+    user_id = request.args.get("userId")
+    res = _svc().engagement.get_stats(target_id, user_id=user_id)
+    return jsonify(_envelope(res, f"Stats for {target_id}.")), 200
+
+
+@bp.get("/v1/bite/stats")
+@bp.get("/api/Bite/stats")
+def get_all_stats():
+    user_id = request.args.get("userId")
+    res = _svc().engagement.get_all_stats(user_id=user_id)
+    return jsonify(_envelope(res, "All engagement stats.")), 200
+
+
+@bp.get("/demo")
+def demo_page():
+    """Browser demo UI. Enabled with DEMO_PAGE=1; never on in production."""
+    if not _svc().settings.demo_page:
+        return _error(404, "not_found", "demo page disabled (set DEMO_PAGE=1)")
+    return send_from_directory(STATIC_DIR, "demo.html")
+
+
+@bp.get("/")
+def root():
+    """With the demo on, the bare address opens the BONC demo. Otherwise, a pointer to the
+    API docs and the health checks."""
+    if _svc().settings.demo_page:
+        return redirect("/bonc", code=302)
+    return jsonify(_envelope({"service": "bonc-bite", "model": _svc().settings.llm.name, "docs": "/docs",
+                              "openapi": "/openapi.yaml", "health": "/health", "ready": "/ready"},
+                             "BONC Bite summarizer.")), 200
+
+
+@bp.get("/docs")
+@bp.get("/docs/<path:name>")
+def docs_page(name: str = "index.html"):
+    """Swagger UI for the API (app/static/openapi.yaml). Always served, in production too: it is
+    the API's documentation and holds nothing secret."""
+    return send_from_directory(STATIC_DIR / "swagger", name)
+
+
+@bp.get("/openapi.yaml")
+def openapi_spec():
+    return send_from_directory(STATIC_DIR, "openapi.yaml", mimetype="application/yaml")
+
+
+@bp.get("/bonc")
+@bp.get("/bonc/<path:name>")
+def bonc_page(name: str = "index.html"):
+    """BONC Bite in the BONC Network web look: home feed, Bites strip, write article, the
+    author's preview and the story viewer. Enabled with DEMO_PAGE=1, like /demo."""
+    if not _svc().settings.demo_page:
+        return _error(404, "not_found", "demo pages disabled (set DEMO_PAGE=1)")
+    return send_from_directory(STATIC_DIR / "bonc", name)
+
+
+@bp.get("/demo/bite-length.js")
+def demo_length_js():
+    if not _svc().settings.demo_page:
+        return _error(404, "not_found", "demo page disabled (set DEMO_PAGE=1)")
+    return send_from_directory(STATIC_DIR, "bite-length.js", mimetype="text/javascript")
+
+
+@bp.get("/demo/samples.json")
+def demo_samples():
+    if not _svc().settings.demo_page:
+        return _error(404, "not_found", "demo page disabled (set DEMO_PAGE=1)")
+    rows = []
+    if SAMPLES_FILE.exists():
+        for line in SAMPLES_FILE.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rows.append(json.loads(line))
+    return jsonify(_envelope(rows, f"{len(rows)} sample articles.")), 200
+
+
+@bp.get("/health")
+def health():
+    return jsonify(_envelope({"status": "ok"}, "Service is healthy.")), 200
+
+
+@bp.get("/ready")
+def ready():
+    svc = _svc()
+    model_ok, model_detail = svc.client.health()
+    lim = svc.settings.limits
+    body = {
+        "model_server": "ok" if model_ok else model_detail,
+        "model": svc.settings.llm.name,
+        "prompt_version": svc.summarizer.prompts.version,
+        "limits": {"max_chars": lim.max_chars, "target_chars": lim.target_chars, "min_chars": lim.min_chars,
+                   "headline_max_chars": lim.headline_max_chars, "count_rule": COUNT_RULE},
+        "queue": svc.queue.stats(),
+        # Fails OPEN when SERVICE_TOKEN is unset - a deploy check must see "enforced".
+        "service_auth": "enforced" if svc.settings.service_token else "open",
+    }
+    if not model_ok:
+        return jsonify(_envelope({"status": "not_ready", **body}, "Model server not ready.", success=False)), 503
+    return jsonify(_envelope({"status": "ready", **body}, "Service is ready.")), 200
+
+
+@bp.app_errorhandler(404)
+def _not_found(_e):
+    return _error(404, "not_found", "no such endpoint")
+
+
+@bp.app_errorhandler(405)
+def _not_allowed(_e):
+    return _error(405, "method_not_allowed", "method not allowed on this endpoint")
+
+
+@bp.app_errorhandler(500)
+def _server_error(_e):
+    return _error(500, "internal_error", "internal error")

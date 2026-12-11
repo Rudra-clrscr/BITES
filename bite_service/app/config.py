@@ -1,0 +1,199 @@
+"""Settings loaded from config/settings.yaml, with env-var overrides.
+
+Env overrides (all optional):
+    BITE_SETTINGS     path to the settings YAML
+    LLM_BASE_URL      llama-server (or any OpenAI-compatible endpoint) base URL
+    LLM_MODEL         the model's name on the model server (bonc-bg-ai on Ollama)
+    MODEL_NAME        the model's name as shown: Result.Model, /ready (default "BONC B&G AI")
+    LLM_API_KEY       sent as a bearer token to the model server, if it wants one
+    SERVICE_TOKEN     when set, every /v1/bite call must send `Authorization: Bearer <token>`.
+                      Unset (the BONC setup) means the endpoints are open to all.
+                      GET /ready reports `service_auth: open|enforced`.
+    DEMO_PAGE         1 to serve the browser demo at /demo (off by default; never in production)
+
+Values can also come from bite_service/.env (gitignored); real env vars win.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_SETTINGS = PROJECT_ROOT / "config" / "settings.yaml"
+load_dotenv(PROJECT_ROOT / ".env")
+
+
+@dataclass
+class Limits:
+    max_chars: int = 750
+    target_chars: int = 700
+    min_chars: int = 550
+    lengthen_below: int = 500
+    headline_max_chars: int = 80
+    max_emoji: int = 1
+    min_sentence_ratio: float = 0.5
+
+    def __post_init__(self):
+        if not 0 < self.target_chars <= self.max_chars:
+            raise ValueError("limits.target_chars must be between 1 and limits.max_chars")
+        if not 0 < self.min_chars <= self.target_chars:
+            raise ValueError("limits.min_chars must be between 1 and limits.target_chars")
+        if not 0 <= self.lengthen_below <= self.min_chars:
+            raise ValueError("limits.lengthen_below must be between 0 and limits.min_chars")
+        if self.headline_max_chars < 1:
+            raise ValueError("limits.headline_max_chars must be at least 1")
+
+
+@dataclass
+class Retries:
+    shorten: int = 1
+    lengthen: int = 1
+    invalid_output: int = 1
+    facts: int = 1      # Advanced Bite: extra attempts when it misses figures or has wrong ones
+    language: int = 1   # extra attempts when the Bite came back in another script than expected
+    repeats: int = 1    # fresh attempts, with llm.loop_presence_penalty, when the points loop
+
+
+@dataclass
+class AdvancedSettings:
+    """Advanced Bite: built on the article's facts and figures (see Summarizer.summarize)."""
+    body_tokens: int = 1400        # more of the article than input.body_tokens: the figures are
+                                   # often past the opening, which is where the theory is
+    extra_output_tokens: int = 300  # on top of llm.max_tokens, for the facts list
+    min_figures: int = 5           # the Bite should use at least this many of the article's
+                                   # figures (or all of them, if it has fewer)
+
+    def __post_init__(self):
+        if self.body_tokens < 1 or self.extra_output_tokens < 0 or self.min_figures < 0:
+            raise ValueError("advanced: body_tokens must be at least 1, the others at least 0")
+
+
+@dataclass
+class InputBudget:
+    max_body_chars: int = 100_000
+    body_tokens: int = 700
+    tail_tokens: int = 120
+    heading_tokens: int = 80
+    title_tokens: int = 60
+    latin_chars_per_token: float = 3.5
+    devanagari_chars_per_token: float = 1.8
+    other_chars_per_token: float = 1.8
+
+
+@dataclass
+class LlmSettings:
+    base_url: str = "http://127.0.0.1:8080"
+    model: str = "gemma-4-e4b-it-q4_k_m"
+    # The Bite model's name wherever it is shown: Result.Model and /ready "model". `model` is
+    # only what the model server calls it.
+    name: str = "BONC B&G AI"
+    api_key: str | None = None
+    temperature: float = 0.3
+    max_tokens: int = 900
+    connect_timeout_sec: float = 5
+    first_token_timeout_sec: float = 120
+    total_timeout_sec: float = 240
+    extra_body: dict = field(default_factory=dict)
+    loop_presence_penalty: float = 1.5   # only for the retry of a Bite whose points repeat
+
+
+@dataclass
+class QueueSettings:
+    max_waiting: int = 20
+    job_ttl_sec: int = 900
+    heartbeat_sec: int = 15
+
+
+@dataclass
+class ReadTime:
+    words_per_minute: int = 200
+    step_sec: int = 5
+    minimum_sec: int = 5
+
+
+@dataclass
+class Prompts:
+    version: str
+    system: str
+    shorten: str
+    lengthen: str = ""
+    tags_only: str = ""   # key terms + hashtags for an article used as its own Bite
+    advanced: str = ""    # Advanced Bite: follows the format's instruction
+    facts_fix: str = ""   # Advanced Bite: the retry when figures are missing or wrong
+    include_facts: str = ""  # Advanced Bite: the facts the author asked to have in it
+    language_fix: str = ""   # the retry when the Bite is not in its article's script
+    language_restart: str = ""  # the fresh attempt when a Hinglish article's Bite is in English
+    # format id (app/formats.py) -> the instruction that follows the article
+    formats: dict = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, path: Path) -> "Prompts":
+        from app.formats import FORMATS
+
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        missing = [k for k in ("version", "system", "shorten", "lengthen", "tags_only", "advanced",
+                                "facts_fix", "include_facts", "language_fix", "language_restart", "formats")
+                   if not raw.get(k)]
+        if missing:
+            raise ValueError(f"{path}: missing {', '.join(missing)}")
+        formats = raw["formats"]
+        if not isinstance(formats, dict):
+            raise ValueError(f"{path}: formats must be a mapping of format id to instruction")
+        missing = [f for f in FORMATS if not formats.get(f)]
+        if missing:
+            raise ValueError(f"{path}: formats has no instruction for {', '.join(missing)}")
+        return cls(version=str(raw["version"]), system=raw["system"], shorten=raw["shorten"],
+                   lengthen=raw["lengthen"], tags_only=raw["tags_only"],
+                   advanced=raw["advanced"], facts_fix=raw["facts_fix"],
+                   include_facts=raw["include_facts"], language_fix=raw["language_fix"],
+                   language_restart=raw["language_restart"],
+                   formats={k: str(v) for k, v in formats.items()})
+
+
+@dataclass
+class Settings:
+    limits: Limits = field(default_factory=Limits)
+    retries: Retries = field(default_factory=Retries)
+    input: InputBudget = field(default_factory=InputBudget)
+    llm: LlmSettings = field(default_factory=LlmSettings)
+    queue: QueueSettings = field(default_factory=QueueSettings)
+    read_time: ReadTime = field(default_factory=ReadTime)
+    advanced: AdvancedSettings = field(default_factory=AdvancedSettings)
+    source_types: tuple[str, ...] = ("article", "network_article", "post", "group_post")
+    prompt_file: Path = PROJECT_ROOT / "config" / "prompts" / "bite_summary.yaml"
+    service_token: str | None = None
+    demo_page: bool = False
+
+    @classmethod
+    def load(cls, path: str | os.PathLike | None = None) -> "Settings":
+        path = Path(path or os.environ.get("BITE_SETTINGS") or DEFAULT_SETTINGS)
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        llm = dict(raw.get("llm") or {})
+        llm["base_url"] = os.environ.get("LLM_BASE_URL") or llm.get("base_url", LlmSettings.base_url)
+        llm["model"] = os.environ.get("LLM_MODEL") or llm.get("model", LlmSettings.model)
+        llm["name"] = os.environ.get("MODEL_NAME") or llm.get("name", LlmSettings.name)
+        llm["api_key"] = os.environ.get("LLM_API_KEY") or llm.get("api_key")
+        prompt_file = Path(raw.get("prompt_file") or cls.prompt_file)
+        if not prompt_file.is_absolute():
+            prompt_file = PROJECT_ROOT / prompt_file
+        return cls(
+            limits=Limits(**(raw.get("limits") or {})),
+            retries=Retries(**(raw.get("retries") or {})),
+            input=InputBudget(**(raw.get("input") or {})),
+            llm=LlmSettings(**llm),
+            queue=QueueSettings(**(raw.get("queue") or {})),
+            read_time=ReadTime(**(raw.get("read_time") or {})),
+            advanced=AdvancedSettings(**(raw.get("advanced") or {})),
+            source_types=tuple(raw.get("source_types") or cls.source_types),
+            prompt_file=prompt_file,
+            service_token=os.environ.get("SERVICE_TOKEN") or None,
+            demo_page=os.environ.get("DEMO_PAGE") == "1",
+        )
+
+    def prompts(self) -> Prompts:
+        return Prompts.load(self.prompt_file)

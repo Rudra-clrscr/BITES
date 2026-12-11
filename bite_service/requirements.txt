@@ -1,0 +1,9 @@
+flask>=3.1
+pyyaml>=6.0
+requests>=2.32
+python-dotenv>=1.0
+# Grapheme clusters (\X) and Unicode properties for the 750-character rule (app/textlen.py).
+# The stdlib `re` has neither. Pin a version in production: a Unicode-version bump changes how
+# clusters are split, and contracts/bite_length_vectors.json is what catches that.
+regex>=2024.11.6
+# On Linux servers: gunicorn (see deploy/README.md). Not listed here so Windows dev installs work.

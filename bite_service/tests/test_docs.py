@@ -1,0 +1,66 @@
+"""The API docs (Swagger UI at /docs, the spec at /openapi.yaml) and the model's name."""
+import dataclasses
+import json
+
+import yaml
+
+from app.summarizer import BiteResult
+from tests.test_api import LONG, make_app, wait_done
+
+
+def _spec(c):
+    r = c.get("/openapi.yaml")
+    assert r.status_code == 200
+    return yaml.safe_load(r.get_data(as_text=True))
+
+
+def test_docs_are_served_without_a_token_and_without_the_demo():
+    app, _ = make_app(token="s3cret", demo=False)
+    c = app.test_client()
+    page = c.get("/docs")
+    assert page.status_code == 200 and b"swagger-ui-bundle.js" in page.data and b'url: "/openapi.yaml"' in page.data
+    assert c.get("/docs/swagger-ui-bundle.js").status_code == 200
+    assert c.get("/docs/swagger-ui.css").status_code == 200
+    assert c.get("/docs/../api.py").status_code == 404           # nothing outside static/swagger
+    assert _spec(c)["openapi"].startswith("3.")
+    app.extensions["bite"].queue.stop()
+
+
+def test_the_spec_matches_the_routes():
+    app, _ = make_app()
+    spec = _spec(app.test_client())
+    routes = {}
+    for rule in app.url_map.iter_rules():
+        path = rule.rule.replace("<job_id>", "{id}")
+        routes.setdefault(path, set()).update(m.lower() for m in rule.methods - {"HEAD", "OPTIONS"})
+    for path, ops in spec["paths"].items():
+        methods = {m for m in ops if m in ("get", "post", "delete", "put", "patch")}
+        assert path in routes, path
+        assert methods <= routes[path], (path, methods, routes[path])
+    for path in ("/v1/bite/jobs", "/v1/bite/jobs/{id}", "/v1/bite/jobs/{id}/stream", "/v1/bite/measure",
+                 "/health", "/ready"):
+        assert path in spec["paths"]
+    app.extensions["bite"].queue.stop()
+
+
+def test_the_spec_describes_every_result_field():
+    app, _ = make_app()
+    spec = _spec(app.test_client())
+    documented = set(spec["components"]["schemas"]["Result"]["properties"])
+    assert documented == {f.name for f in dataclasses.fields(BiteResult)}
+    example = spec["paths"]["/v1/bite/jobs"]["post"]["responses"]["200"]["content"]["application/json"]["example"]
+    assert set(example["Data"]["Result"]) == documented
+    app.extensions["bite"].queue.stop()
+
+
+def test_the_model_is_called_bonc_bg_ai_everywhere_it_shows():
+    app, _ = make_app()
+    c = app.test_client()
+    ready = c.get("/ready").get_json()["Data"]
+    assert ready["model"] == "BONC B&G AI"
+    job = c.post("/v1/bite/jobs", json={"Body": LONG}).get_json()["Data"]
+    result = wait_done(c, job["JobId"])["Result"]
+    assert result["Model"] == "BONC B&G AI"
+    for shown in (json.dumps(ready), json.dumps(result), c.get("/openapi.yaml").get_data(as_text=True)):
+        assert "qwen" not in shown.lower()
+    app.extensions["bite"].queue.stop()

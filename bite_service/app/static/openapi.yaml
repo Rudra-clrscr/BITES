@@ -1,0 +1,653 @@
+openapi: 3.0.3
+info:
+  title: BONC Bite summarizer API · BONC B&G AI
+  version: "1.0"
+  description: |
+    **BONC B&G AI** turns a BONC article into a **Bite**: a headline and a summary of at most 750 characters
+    (spaces not counted), in the article's own language, with hashtags. The full contract is
+    `contracts/bite_summary_api.md`; this page is generated from the same rules.
+
+    **Trying it here:** open `POST /v1/bite/jobs`, press *Try it out*, pick an example and keep
+    `"Wait": true` - the response comes when the Bite is finished (about 1-2 minutes on the
+    server's CPU, longer if other Bites are queued). Without `Wait` you get the job at once
+    (202) and follow it with `GET /v1/bite/jobs/{id}` or the stream.
+
+    **Auth:** none - the endpoints are open. If the server sets `SERVICE_TOKEN`, every
+    `/v1/bite` call needs `Authorization: Bearer <token>` and `/ready` reports
+    `service_auth: "enforced"`.
+
+    **Envelope:** every JSON response is `{"Success", "Message", "Data"}`. A refusal has
+    `Success: false` and `Data: {"code", "message", "field"?}`.
+
+    **One Bite at a time:** the model writes one Bite at a time; others wait in a queue of up
+    to 20 (then `503 queue_full`, with `Retry-After`).
+servers:
+  - url: /
+    description: This server
+tags:
+  - name: Bites
+    description: Create a Bite and follow it
+  - name: Length rule
+  - name: Health
+
+paths:
+  /v1/bite/jobs:
+    post:
+      tags: [Bites]
+      summary: Create a Bite
+      description: |
+        Starts a Bite for one article.
+
+        - **Short article** (750 characters or fewer, `brief` format): the article itself is the
+          Bite - `200` at once with `Result.Source: "original"`, no model call.
+        - **`"Wait": true`**: `200` when the Bite is done, with `Data.Result` filled in; a failure
+          comes back as an error (`422`, `502`, `503`, `504`).
+        - **Default**: `202` with the queued job. Follow it with `GET /v1/bite/jobs/{id}/stream`
+          (live) or poll `GET /v1/bite/jobs/{id}`.
+
+        A second POST for the same `SourceType` + `ContentId` + `Format` + `Advanced` while a job
+        is queued or running returns that same job (`202`, "A job for this content is already in
+        progress.").
+      operationId: createBite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateBite"}
+            examples:
+              english:
+                summary: English article, Brief, wait for the result
+                value:
+                  Title: GreenPack opens second plant in Pune
+                  Body: |-
+                    GreenPack Industries started in 2019 in a rented shed in Bhosari with 6 people. This March we opened our second plant in Chakan, Pune. It employs 120 people and makes 4.5 tonnes of compostable food packaging every day from sugarcane bagasse.
+
+                    The 2022 ban on single-use plastic changed everything for us. Orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26. We funded the new plant with a Rs 9 crore loan from SIDBI and our own profits, without giving up any equity.
+
+                    Hiring was the hardest part. We needed 64 machine operators, so we started a 6-week training programme with ITI Pune; 40% of the first batch are women. Bagasse prices rose 30% last year, so we signed 3-year contracts with sugar mills in Satara.
+
+                    Next we want to export to Kenya and the UAE. If you buy packaging for food retail, meet us at PackExpo Mumbai on 12-14 December, stall B-14.
+                  BodyFormat: text
+                  ContentId: "1042"
+                  Format: brief
+                  Wait: true
+              hindi_highlights:
+                summary: Hindi article, Highlights
+                value:
+                  Title: इंदौर से 11 राज्यों तक
+                  Body: |-
+                    हमने 2018 में इंदौर में एक छोटी सी मसाला यूनिट शुरू की थी। उस समय हमारे पास सिर्फ़ 4 कर्मचारी और एक पुरानी पिसाई मशीन थी। आज हमारी कंपनी शर्मा स्पाइसेज़ हर महीने 85 टन मसाले बनाती है और 11 राज्यों में 1,200 से ज़्यादा दुकानों तक पहुँचती है।
+
+                    सबसे बड़ा बदलाव तब आया जब हमने 2023 में FSSAI और ISO 22000 सर्टिफ़िकेशन लिया। इसके बाद बड़े रिटेल चेन ने हमसे ऑर्डर देना शुरू किया। पिछले साल हमारी बिक्री 14 करोड़ रुपये रही, जो उससे पहले के साल से 35 प्रतिशत ज़्यादा है।
+
+                    हम मध्य प्रदेश और राजस्थान के 300 किसानों से सीधे धनिया, मिर्च और हल्दी ख़रीदते हैं और उन्हें बाज़ार भाव से 8 प्रतिशत ज़्यादा देते हैं। इस साल हमने देवास में नई पैकेजिंग यूनिट का काम शुरू किया है, जो जून 2027 तक तैयार होगी और 60 नए रोज़गार बनाएगी।
+                  ContentId: "2077"
+                  Format: highlights
+                  Wait: true
+              advanced:
+                summary: Advanced Bite (facts and exact figures)
+                value:
+                  Title: GreenPack opens second plant in Pune
+                  Body: "GreenPack Industries started in 2019 in a rented shed in Bhosari with 6 people. This March we opened our second plant in Chakan, Pune. It employs 120 people and makes 4.5 tonnes of compostable food packaging every day. Orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26. We funded the new plant with a Rs 9 crore loan from SIDBI and our own profits. We needed 64 machine operators, so we started a 6-week training programme with ITI Pune; 40% of the first batch are women. Bagasse prices rose 30% last year, so we signed 3-year contracts with sugar mills in Satara."
+                  ContentId: "1042"
+                  Advanced: true
+                  Wait: true
+              short:
+                summary: Short article - the article itself is the Bite
+                value:
+                  Title: भर्ती
+                  Body: हमने इंदौर में नई यूनिट शुरू की है। आवेदन 30 नवंबर तक करें।
+                  ContentId: "3001"
+              queued:
+                summary: Without Wait - 202 and follow the job
+                value:
+                  Title: GreenPack opens second plant in Pune
+                  Body: "GreenPack Industries started in 2019 in a rented shed in Bhosari with 6 people. This March we opened our second plant in Chakan, Pune. It employs 120 people and makes 4.5 tonnes of compostable food packaging every day. Orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26. We funded the new plant with a Rs 9 crore loan from SIDBI and our own profits. We needed 64 machine operators, so we started a 6-week training programme with ITI Pune; 40% of the first batch are women. Bagasse prices rose 30% last year, so we signed 3-year contracts with sugar mills in Satara. Next we want to export to Kenya and the UAE."
+                  ContentId: "1043"
+      responses:
+        "200":
+          description: The Bite is ready (`Wait`, or a short article used as it is).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+              example:
+                Success: true
+                Message: Bite ready.
+                Data:
+                  JobId: 9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50
+                  Status: succeeded
+                  Position: null
+                  EstimatedWaitSec: null
+                  SourceType: article
+                  ContentId: "1042"
+                  Format: brief
+                  Advanced: false
+                  IncludeFacts: []
+                  Partial: {Headline: "", Summary: ""}
+                  Result:
+                    Headline: GreenPack opens second Pune plant with 120 jobs
+                    Summary: GreenPack Industries, started in 2019 in a Bhosari shed with 6 people, opened its second plant in Chakan, Pune, this March. It employs 120 people and makes 4.5 tonnes of compostable food packaging a day from sugarcane bagasse. After the 2022 single-use plastic ban, orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26. The plant was funded with a Rs 9 crore SIDBI loan and profits, without giving up equity. Next the company plans exports to Kenya and the UAE, and meets food retail buyers at PackExpo Mumbai, stall B-14.
+                    Source: model
+                    CharCount: 432
+                    HeadlineCharCount: 40
+                    CountRule: word_chars
+                    MaxChars: 750
+                    HeadlineMaxChars: 80
+                    ReadTimeSec: 30
+                    Script: latin
+                    Language: en
+                    Attempts: 1
+                    Cut: none
+                    InputTruncated: false
+                    Warnings: []
+                    Model: BONC B&G AI
+                    PromptVersion: bite-summary-v13
+                    Timing: {TtftMs: 21000, TotalMs: 72000, PromptTokens: 1100, CompletionTokens: 180}
+                    Format: brief
+                    Hashtags: ["#GreenPack", "#CompostablePackaging", "#Pune", "#PackExpoMumbai"]
+                    KeyTerms: [GreenPack Industries, compostable packaging, Pune, SIDBI, PackExpo Mumbai]
+                    Advanced: false
+                    Facts: []
+                  Error: null
+                  CreatedAt: "2026-12-11T09:30:00Z"
+                  StartedAt: "2026-12-11T09:30:00Z"
+                  FinishedAt: "2026-12-11T09:31:12Z"
+                  LastEventId: 214
+                  StreamUrl: /v1/bite/jobs/9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50/stream
+        "202":
+          description: Queued (or the same job already in progress). Follow `StreamUrl`, or poll.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+              example:
+                Success: true
+                Message: Job queued.
+                Data:
+                  JobId: 9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50
+                  Status: queued
+                  Position: 2
+                  EstimatedWaitSec: 120
+                  SourceType: article
+                  ContentId: "1043"
+                  Format: brief
+                  Advanced: false
+                  IncludeFacts: []
+                  Partial: {Headline: "", Summary: ""}
+                  Result: null
+                  Error: null
+                  CreatedAt: "2026-12-11T09:30:00Z"
+                  StartedAt: null
+                  FinishedAt: null
+                  LastEventId: 1
+                  StreamUrl: /v1/bite/jobs/9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50/stream
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "413":
+          description: "`body_too_large`: Body over 100,000 characters."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "422":
+          description: "`empty_article` (nothing to summarize after cleaning), `invalid_output` or `empty_summary` (the model's answer was unusable, after a retry). `Wait` only, except `empty_article`."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "502":
+          description: "`bad_response`: the model server answered with something unusable (`Wait` only)."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "503":
+          description: "`queue_full` (try again after `Retry-After` seconds, or write the Bite by hand), or `unavailable`: the model server is down (`Wait` only)."
+          headers:
+            Retry-After:
+              schema: {type: integer}
+              description: Seconds to wait before trying again (`queue_full`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+              example:
+                Success: false
+                Message: the summarizer is at capacity; try again shortly, or write the Bite by hand
+                Data: {code: queue_full, message: "the summarizer is at capacity; try again shortly, or write the Bite by hand"}
+        "504":
+          description: "`timeout`: the Bite was not done in time (`Wait` only). The job may still be queued or running: `Data.JobId` and `Data.StreamUrl` say where."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+
+  /v1/bite/jobs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Bites]
+      summary: Where a job is
+      description: The job's status, its queue position, the text written so far (`Partial`), and the `Result` once it has succeeded. Jobs are kept in memory for a while after they finish; a restart forgets them.
+      operationId: getBiteJob
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+    delete:
+      tags: [Bites]
+      summary: Cancel a job
+      description: For when the author leaves the preview. A queued job is dropped; a running one stops at the model's next token. The job ends `cancelled`.
+      operationId: cancelBiteJob
+      responses:
+        "200":
+          description: Cancellation requested; the job as it is now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+
+  /v1/bite/jobs/{id}/stream:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Bites]
+      summary: Follow a job live (Server-Sent Events)
+      description: |
+        The Bite being written, as Server-Sent Events. Each event has an `id:` (a sequence
+        number) so a reconnect with `Last-Event-ID` (or `?after=`) carries on where it stopped.
+        The stream ends after `done`, `failed` or `cancelled`. Comment lines (`: keep-alive`)
+        keep the connection open while the job waits.
+
+        | `event` | `data` | |
+        |---|---|---|
+        | `queue` | `{"Position": 3, "EstimatedWaitSec": 150}` | waiting in line |
+        | `started` | `{"Position": 0}` | the model is writing |
+        | `fact` | `{"Text": "..."}` | Advanced Bite only: one fact found |
+        | `headline` | `{"Delta": "Green"}` | append to the headline |
+        | `summary` | `{"Delta": "Pack opened"}` | append to the summary |
+        | `reset` | `{"Attempt": 2, "Reason": "too_long"}` | clear both fields: it is written again (`too_long`, `too_short`, `missing_facts`, `wrong_language`, `repeated_points`, `invalid_output`) |
+        | `done` | `{"Result": {...}}` | **replace** the streamed text with the Result |
+        | `failed` | `{"code": "timeout", "message": "..."}` | offer manual writing |
+        | `cancelled` | `{"code": "cancelled", ...}` | |
+
+        Swagger UI shows the stream only once it has ended.
+      operationId: streamBiteJob
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: {type: integer, minimum: 0}
+          description: Resume after this event id.
+        - name: after
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
+          description: The same as `Last-Event-ID`, for clients that cannot set headers.
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: |
+                retry: 3000
+
+                id: 1
+                event: queue
+                data: {"Position": 1, "EstimatedWaitSec": 60}
+
+                id: 2
+                event: started
+                data: {"Position": 0}
+
+                id: 3
+                event: headline
+                data: {"Delta": "GreenPack"}
+
+                id: 4
+                event: summary
+                data: {"Delta": "GreenPack Industries opened"}
+
+                id: 5
+                event: done
+                data: {"Result": {"Headline": "GreenPack opens second Pune plant", "Summary": "...", "Source": "model"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+
+  /v1/bite/measure:
+    post:
+      tags: [Length rule]
+      summary: Apply the length rule to a headline and summary
+      description: |
+        The 750 / 80 character rule (`word_chars`: visible characters inside words count 1,
+        spaces and line breaks count 0, an Indic conjunct such as क्ष counts 1), the read time,
+        and optionally the hashtag rule. For cross-checking an implementation: the .NET server
+        must run the check itself on every save.
+      operationId: measureBite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                Headline: {type: string}
+                Summary: {type: string}
+                Hashtags:
+                  type: array
+                  items: {type: string}
+                  description: Optional. Checked only when present; never counted in the 750.
+            example:
+              Headline: GreenPack opens second Pune plant
+              Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people making 4.5 tonnes of compostable packaging a day.
+              Hashtags: ["#GreenPack", "#Pune", "#Packaging"]
+      responses:
+        "200":
+          description: The measurement. `Ok` is false when a field is empty or over its limit.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      Data: {$ref: "#/components/schemas/Measurement"}
+              example:
+                Success: true
+                Message: Within the limits.
+                Data:
+                  CountRule: word_chars
+                  Headline: {Length: 29, Max: 80, Ok: true}
+                  Summary: {Length: 111, Max: 750, Ok: true}
+                  ReadTimeSec: 10
+                  Hashtags: {Count: 3, Max: 5, Ok: true, Invalid: [], Duplicates: []}
+                  Ok: true
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+
+  /health:
+    get:
+      tags: [Health]
+      summary: The service is up
+      operationId: health
+      responses:
+        "200":
+          description: Up.
+          content:
+            application/json:
+              example: {Success: true, Message: Service is healthy., Data: {status: ok}}
+
+  /ready:
+    get:
+      tags: [Health]
+      summary: The service can write Bites
+      description: Checks the model server and reports the model, prompt version, limits and queue.
+      operationId: ready
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReadyEnvelope"}
+              example:
+                Success: true
+                Message: Service is ready.
+                Data:
+                  status: ready
+                  model_server: ok
+                  model: BONC B&G AI
+                  prompt_version: bite-summary-v13
+                  limits: {max_chars: 750, target_chars: 700, min_chars: 550, headline_max_chars: 80, count_rule: word_chars}
+                  queue: {Waiting: 0, Running: false, MaxWaiting: 20, AverageJobSec: 60.0}
+                  service_auth: open
+        "503":
+          description: "The model server is down or the model is missing (`status: not_ready`, `model_server` says why)."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReadyEnvelope"}
+
+components:
+  parameters:
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+      description: "`Data.JobId` from `POST /v1/bite/jobs`."
+
+  responses:
+    BadRequest:
+      description: "`invalid_json` (the body is not a JSON object) or `invalid_field` (`Data.field` names it)."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+          example:
+            Success: false
+            Message: Format must be one of brief, highlights, brief_highlights, highlights_takeaway
+            Data: {code: invalid_field, message: "Format must be one of brief, highlights, brief_highlights, highlights_takeaway", field: Format}
+    Unauthorized:
+      description: "`unauthorized`: only when the server sets `SERVICE_TOKEN` and the bearer token is missing or wrong."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    JobNotFound:
+      description: "`job_not_found`: no such job (it may have expired, or the service restarted)."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+
+  schemas:
+    Envelope:
+      type: object
+      required: [Success, Message, Data]
+      properties:
+        Success: {type: boolean}
+        Message: {type: string}
+        Data: {nullable: true}
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Machine-readable reason, e.g. `invalid_field`, `queue_full`, `timeout`.
+        message: {type: string}
+        field: {type: string, description: "The request field at fault (`invalid_field`)."}
+        JobId: {type: string, description: "`timeout` with `Wait`: the job still in the queue."}
+        StreamUrl: {type: string}
+
+    ErrorEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            Success: {type: boolean, enum: [false]}
+            Data: {$ref: "#/components/schemas/Error"}
+
+    CreateBite:
+      type: object
+      required: [Body]
+      properties:
+        Body:
+          type: string
+          maxLength: 100000
+          description: The article body as stored, HTML or plain text. `ArticleContent` or `Content` are accepted as the same field when `Body` is absent.
+        Title: {type: string, maxLength: 1000}
+        BodyFormat:
+          type: string
+          enum: [auto, html, text]
+          default: auto
+          description: "`auto` sniffs HTML."
+        SourceType:
+          type: string
+          enum: [article, network_article, post, group_post]
+          default: article
+        ContentId:
+          oneOf: [{type: string, maxLength: 128}, {type: integer}]
+          description: The article id. Send it - with `SourceType`, `Format` and `Advanced` it makes a double tap return the same job.
+        Format:
+          type: string
+          enum: [brief, highlights, brief_highlights, highlights_takeaway]
+          default: brief
+          description: "`brief`: one paragraph. `highlights`: bullet points only. `brief_highlights`: 1-2 sentences, then points. `highlights_takeaway`: points, then 1-2 closing sentences."
+        Advanced:
+          type: boolean
+          default: false
+          description: An Advanced Bite, built on the article's facts and exact figures; `Result.Facts` lists them.
+        IncludeFacts:
+          type: array
+          maxItems: 12
+          items: {type: string, maxLength: 200}
+          description: Facts the author wants in the Bite (usually ones a previous Advanced Bite left out). Makes the request Advanced.
+        Wait:
+          type: boolean
+          default: false
+          description: "`true`: answer when the Bite is done (200), instead of 202 at once."
+
+    Job:
+      type: object
+      properties:
+        JobId: {type: string}
+        Status: {type: string, enum: [queued, running, succeeded, failed, cancelled]}
+        Position: {type: integer, nullable: true, description: "0 while running, 1+ in the queue, null when finished."}
+        EstimatedWaitSec: {type: integer, nullable: true}
+        SourceType: {type: string}
+        ContentId: {type: string, nullable: true}
+        Format: {type: string}
+        Advanced: {type: boolean}
+        IncludeFacts: {type: array, items: {type: string}}
+        Partial:
+          type: object
+          description: What the model has written so far (cleared on a `reset`).
+          properties:
+            Headline: {type: string}
+            Summary: {type: string}
+        Result:
+          allOf: [{$ref: "#/components/schemas/Result"}]
+          nullable: true
+        Error:
+          allOf: [{$ref: "#/components/schemas/Error"}]
+          nullable: true
+        CreatedAt: {type: string, format: date-time}
+        StartedAt: {type: string, format: date-time, nullable: true}
+        FinishedAt: {type: string, format: date-time, nullable: true}
+        LastEventId: {type: integer}
+        StreamUrl: {type: string}
+
+    JobEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            Data: {$ref: "#/components/schemas/Job"}
+
+    Result:
+      type: object
+      description: The finished Bite - a draft for the author's preview, never published without the author confirming.
+      properties:
+        Headline: {type: string, description: At most 80 characters.}
+        Summary: {type: string, description: "At most 750 characters (spaces not counted). Bullet points start with `• `, one per line."}
+        Source: {type: string, enum: [model, original], description: "`original`: the article was short enough to use as it is."}
+        CharCount: {type: integer}
+        HeadlineCharCount: {type: integer}
+        CountRule: {type: string, enum: [word_chars]}
+        MaxChars: {type: integer}
+        HeadlineMaxChars: {type: integer}
+        ReadTimeSec: {type: integer, description: 'The "20 sec read" label.'}
+        Script:
+          type: string
+          description: The script the Summary is written in (`latin`, `devanagari`, `tamil`, `bengali`, `arabic`, ... `mixed`, `unknown`). Treat as an open string.
+        Language:
+          type: string
+          nullable: true
+          description: The Bite's language - always its article's - e.g. `en`, `hi`, `hi-Latn` (Hinglish), `mr`, `ta`, `bn`, `ur`; null when it could not be told.
+        Attempts: {type: integer, description: Model calls it took (retries included).}
+        Cut: {type: string, enum: [none, point, sentence, word, hard]}
+        InputTruncated: {type: boolean, description: "The article was long; the model saw its start, headings and last paragraph."}
+        Warnings:
+          type: array
+          items: {$ref: "#/components/schemas/Warning"}
+        Model: {type: string, nullable: true, description: 'The model''s name, "BONC B&G AI". Store with the Bite. Null when no model was called (a short article used as it is).'}
+        PromptVersion: {type: string, nullable: true}
+        Timing:
+          type: object
+          properties:
+            TtftMs: {type: integer, description: Time to the first token.}
+            TotalMs: {type: integer}
+            PromptTokens: {type: integer}
+            CompletionTokens: {type: integer}
+        Format: {type: string}
+        Hashtags:
+          type: array
+          maxItems: 5
+          items: {type: string}
+          description: '0-5 suggested "#Tag"s, in the article''s language. Not counted in the 750.'
+        KeyTerms: {type: array, items: {type: string}, maxItems: 8}
+        Advanced: {type: boolean}
+        Facts:
+          type: array
+          description: Advanced Bite only.
+          items:
+            type: object
+            properties:
+              Text: {type: string}
+              Used: {type: boolean, description: The Bite carries it.}
+              Asked: {type: boolean, description: The author asked for it (IncludeFacts).}
+
+    Warning:
+      type: object
+      description: Advisory - never blocks publishing.
+      properties:
+        Code:
+          type: string
+          enum: [number_not_in_source, script_mismatch, language_mismatch, summary_cut, model_stopped_early, input_truncated, facts_left_out]
+        Values: {type: array, items: {type: string}}
+
+    Measurement:
+      type: object
+      properties:
+        CountRule: {type: string}
+        Headline: {$ref: "#/components/schemas/FieldLength"}
+        Summary: {$ref: "#/components/schemas/FieldLength"}
+        ReadTimeSec: {type: integer}
+        Hashtags:
+          type: object
+          properties:
+            Count: {type: integer}
+            Max: {type: integer}
+            Ok: {type: boolean}
+            Invalid: {type: array, items: {type: string}}
+            Duplicates: {type: array, items: {type: string}}
+            Error: {type: string}
+        Ok: {type: boolean}
+
+    FieldLength:
+      type: object
+      properties:
+        Length: {type: integer}
+        Max: {type: integer}
+        Ok: {type: boolean}
+
+    ReadyEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            Data:
+              type: object
+              properties:
+                status: {type: string, enum: [ready, not_ready]}
+                model_server: {type: string, description: '"ok", or why not.'}
+                model: {type: string, description: 'The model''s name, "BONC B&G AI".'}
+                prompt_version: {type: string}
+                limits: {type: object, additionalProperties: true}
+                queue:
+                  type: object
+                  properties:
+                    Waiting: {type: integer}
+                    Running: {type: boolean}
+                    MaxWaiting: {type: integer}
+                    AverageJobSec: {type: number}
+                service_auth: {type: string, enum: [open, enforced]}

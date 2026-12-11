@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BONC Bite API · BONC B&amp;G AI</title>
+  <link rel="icon" type="image/png" href="/docs/favicon-32x32.png">
+  <!-- Swagger UI 5.36.0 (swagger-ui-dist, Apache-2.0: see LICENSE and NOTICE here), served from
+       this service so the page needs no CDN. -->
+  <link rel="stylesheet" href="/docs/swagger-ui.css">
+  <style>
+    body { margin: 0; background: #fafafa; }
+    .swagger-ui .topbar { display: none; }
+  </style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="/docs/swagger-ui-bundle.js"></script>
+  <script>
+    window.ui = SwaggerUIBundle({
+      url: "/openapi.yaml",
+      dom_id: "#swagger-ui",
+      deepLinking: true,
+      docExpansion: "list",
+      defaultModelsExpandDepth: 0,
+      tryItOutEnabled: true,
+      displayRequestDuration: true,
+      requestSnippetsEnabled: true,
+    });
+  </script>
+</body>
+</html>

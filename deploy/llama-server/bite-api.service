@@ -1,0 +1,27 @@
+# systemd unit for the Bite summarizer API (bite_service/), on the same VPS as llama-server.
+#
+#   install -m 644 deploy/bite-api.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now bite-api
+#   curl -s 127.0.0.1:8090/ready | jq .Data       # service_auth must be "enforced"
+
+[Unit]
+Description=BONC Bite summarizer API
+After=network-online.target llama-server.service
+Wants=llama-server.service
+
+[Service]
+Type=simple
+User=bite
+Group=bite
+WorkingDirectory=/opt/bonc-bite/bite_service
+# Secrets (SERVICE_TOKEN) live in bite_service/.env, mode 600, owned by bite.
+ExecStart=/opt/bonc-bite/.venv/bin/gunicorn -c /opt/bonc-bite/deploy/gunicorn.conf.py wsgi:app
+Restart=on-failure
+RestartSec=3
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,60 @@
+# BONC Bite summarizer on a CPU Linux server: Ollama + the Bite API, the same layout as
+# BONC_Legal. Run from the repo root through deploy/setup.sh or deploy/update.sh, or by hand:
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+# Settings come from deploy/.env (copy deploy/.env.example). Nothing here is reachable from the
+# internet directly: the API listens on 127.0.0.1 only and nginx (HTTPS) sits in front of it.
+name: bonc-bite
+
+services:
+  ollama:
+    # No port is published: Ollama has no authentication, so only bite-api can reach it.
+    image: ollama/ollama:${OLLAMA_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      # One Bite at a time: the API's own queue (app/jobs.py) holds the rest in line.
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      # -1 = keep the model loaded; an unload costs the next Bite a cold start (~30 s+ on CPU).
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:--1}"
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
+  bite-api:
+    build:
+      context: ..
+      dockerfile: bite_service/Dockerfile
+    image: bonc-bite:latest
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      LLM_BASE_URL: http://ollama:11434
+      # BONC B&G AI: the model deploy/model.sh builds from OLLAMA_MODEL, with this server's thread
+      # count and context size built in (Ollama's OpenAI endpoint cannot take them per request).
+      LLM_MODEL: ${BITE_MODEL:-bonc-bg-ai}
+      # Empty: the API is open to all. Set in deploy/.env to require a bearer token.
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-}
+      # Never on a server: the demo pages (/bonc, /demo) are for laptops only.
+      DEMO_PAGE: "0"
+      GUNICORN_BIND: 0.0.0.0:8090
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-32}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8090}:8090"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  ollama:

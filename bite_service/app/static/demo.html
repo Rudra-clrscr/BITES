@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BONC Bite Demo</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5b6573; --line: #e2e6eb;
+    --ok: #1f8f4e; --ok-bg: #e3f5ea; --warn: #b26a00; --warn-bg: #fff1d6;
+    --bad: #c62828; --bad-bg: #fde4e4; --accent: #2f5bd3; --skip: #b9c0ca;
+    --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    /* The Bite viewer is dark in both themes, as in the design. */
+    --card-bg: #0d0f12; --card-panel: #171a1f; --card-ink: #f2f4f7; --card-muted: #9aa3ae;
+    --card-line: #2a2f37; --card-accent: #f5b301;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --panel: #1a1e24; --ink: #e8ebef; --muted: #98a2ae; --line: #2b313a;
+      --ok: #4cc684; --ok-bg: #16301f; --warn: #f0ad3c; --warn-bg: #33270f;
+      --bad: #ff6b6b; --bad-bg: #3a1a1a; --accent: #7b9cff; --skip: #4a525d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", "Noto Sans Devanagari", sans-serif; }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel);
+           display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 19px; margin: 0; }
+  h1 small { font-weight: 400; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { font-size: 12.5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+  .chip b { color: var(--ink); font-weight: 600; }
+  .chip.bad { border-color: var(--bad); color: var(--bad); }
+  .chip.good { border-color: var(--ok); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px;
+         padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; padding: 16px; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; }
+  label { font-size: 13px; color: var(--muted); display: block; margin: 10px 0 4px; }
+  input, select, textarea { width: 100%; font: inherit; color: var(--ink); background: var(--bg);
+                            border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  textarea { min-height: 200px; resize: vertical; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 520px) { .two { grid-template-columns: 1fr; } }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .grow { flex: 1; color: var(--muted); font-size: 12.5px; min-width: 160px; }
+  button { font: 600 14px system-ui, sans-serif; border-radius: 8px; padding: 9px 16px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border: 0; }
+  button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  button.ghost:hover { border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .samples { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+  .samples button { font-weight: 500; font-size: 13px; padding: 6px 10px; }
+  .hint { font-size: 12.5px; color: var(--muted); }
+  .count { font: 12.5px var(--mono); }
+  .count.over { color: var(--bad); font-weight: 700; }
+  details { margin-top: 14px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--muted); }
+
+  /* progress */
+  .steps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
+  .step { padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line); color: var(--muted); }
+  .step.done { border-color: var(--ok); color: var(--ok); }
+  .step.on { border-color: var(--accent); color: var(--ink); font-weight: 600; }
+  .arrow { color: var(--muted); }
+  .status { margin: 12px 0 16px; padding: 10px 12px; border-radius: 8px; background: var(--bg);
+            border: 1px solid var(--line); font-size: 14px; min-height: 42px; }
+  .status.bad { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
+  .status.warn { border-color: var(--warn); background: var(--warn-bg); }
+  .status.ok { border-color: var(--ok); background: var(--ok-bg); }
+  .status button { margin-left: 8px; padding: 4px 10px; font-size: 13px; }
+
+  /* the Bite card */
+  .viewer { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 18px; align-items: start; }
+  @media (max-width: 1200px) { .viewer { grid-template-columns: 1fr; } }
+  .phone { background: var(--card-bg); color: var(--card-ink); border-radius: 26px; padding: 14px 14px 10px;
+           border: 1px solid #000; box-shadow: 0 10px 30px rgba(0,0,0,.25); max-width: 360px; width: 100%; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; margin-bottom: 12px; }
+  .topbar .t { flex: 1; display: flex; align-items: center; gap: 6px; }
+  .topbar svg { width: 18px; height: 18px; }
+  .pill { font: 600 12px system-ui; background: var(--card-panel); border: 1px solid var(--card-line);
+          border-radius: 999px; padding: 3px 10px; color: var(--card-muted); }
+  .cover { height: 170px; border-radius: 18px; position: relative; overflow: hidden;
+           background: radial-gradient(120% 90% at 20% 10%, #2f5bd3 0%, #172554 55%, #0b1020 100%); }
+  .cover .mark { position: absolute; right: 14px; bottom: 10px; font: 800 13px system-ui; letter-spacing: .08em;
+                 color: rgba(255,255,255,.75); }
+  .cover .big { position: absolute; left: 16px; top: 14px; right: 16px; font: 800 22px/1.15 system-ui;
+                color: rgba(255,255,255,.92); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .cover .bolt { position: absolute; right: -10px; top: -10px; width: 120px; height: 120px; opacity: .14; color: #fff; }
+  .srcchip { display: inline-block; margin: 12px 0 8px; font-size: 12px; font-weight: 600; color: var(--card-accent);
+             background: rgba(245,179,1,.12); border: 1px solid rgba(245,179,1,.35); border-radius: 999px; padding: 3px 10px; }
+  .headline { font: 800 19px/1.3 system-ui, "Noto Sans Devanagari", sans-serif; margin: 2px 0 10px; min-height: 25px; word-wrap: break-word; }
+  .author { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+  .avatar { width: 36px; height: 36px; border-radius: 50%; background: #2f5bd3; color: #fff; display: grid; place-items: center;
+            font: 700 13px system-ui; flex: none; }
+  .author .n { font-weight: 700; font-size: 14px; }
+  .author .r { font-size: 12.5px; color: var(--card-muted); }
+  .body { font-size: 14.5px; line-height: 1.55; color: #dfe3e8; min-height: 80px; word-wrap: break-word; }
+  .body mark { background: rgba(240,173,60,.25); color: inherit; border-bottom: 2px solid #f0ad3c; border-radius: 3px; padding: 0 2px; }
+  .caret::after { content: ""; display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px;
+                  background: var(--card-accent); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .meta { display: flex; justify-content: space-between; align-items: center; margin: 12px 0; font-size: 12.5px; color: var(--card-muted); }
+  .readfull { width: 100%; background: transparent; color: var(--card-ink); border: 1.5px solid var(--card-line);
+              border-radius: 12px; padding: 10px; font-weight: 700; }
+  .readfull:hover { border-color: var(--card-accent); }
+  .actions { display: flex; align-items: center; gap: 18px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--card-line);
+             font-size: 13px; color: var(--card-muted); }
+  .actions button { background: none; border: 0; padding: 0; color: inherit; display: flex; align-items: center; gap: 5px; font: inherit; }
+  .actions svg { width: 18px; height: 18px; }
+  .actions .on { color: #ff5a79; }
+  .actions .saved { color: var(--card-accent); }
+  .actions .views { margin-left: auto; display: flex; gap: 5px; align-items: center; }
+  .placeholder { color: #59616c; }
+
+  /* editor */
+  .editor[hidden] { display: none; }
+  .editor textarea { min-height: 150px; }
+  .warnings { margin: 10px 0 0; padding-left: 18px; font-size: 13.5px; }
+  .warnings li { margin: 4px 0; }
+  .verdict { margin-top: 10px; font-size: 13.5px; padding: 8px 10px; border-radius: 8px; }
+  .verdict.ok { background: var(--ok-bg); color: var(--ok); }
+  .verdict.bad { background: var(--bad-bg); color: var(--bad); }
+
+  .kv { font-size: 13px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 8px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); word-break: break-word; }
+  pre { font: 12px/1.5 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+        padding: 10px; overflow: auto; max-height: 300px; white-space: pre-wrap; word-break: break-word; }
+  .history { grid-column: 1 / -1; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  td.text { white-space: normal; min-width: 260px; }
+  .tag { font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 999px; text-transform: uppercase; }
+  .tag.ok { background: var(--ok-bg); color: var(--ok); } .tag.bad { background: var(--bad-bg); color: var(--bad); }
+  .tag.warn { background: var(--warn-bg); color: var(--warn); }
+  .empty { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>BONC Bite Demo <small>· AI summary of a published article, as the author's preview sees it</small></h1>
+  <div class="chips" id="chips"><span class="chip">checking service…</span></div>
+</header>
+
+<main>
+  <!-- ============================ the article ============================ -->
+  <section>
+    <h2>1 · The article (what the .NET server sends)</h2>
+    <div class="samples" id="samples"></div>
+    <div class="hint">Samples are synthetic. In BONC the .NET server loads the article from its own database
+      after checking that the author owns it and that it is approved and published.</div>
+
+    <div class="two">
+      <div><label for="sourceType">Source type</label>
+        <select id="sourceType">
+          <option value="article">article</option><option value="network_article">network_article</option>
+          <option value="post">post</option><option value="group_post">group_post</option>
+        </select></div>
+      <div><label for="contentId">Content id <span class="hint">(same id while running = same job)</span></label>
+        <input id="contentId" placeholder="e.g. 3f6c2a1e"></div>
+    </div>
+    <div class="two">
+      <div><label for="author">Author name <span class="hint">(card only)</span></label><input id="author" value="Asha Rao"></div>
+      <div><label for="role">Role, company <span class="hint">(card only)</span></label><input id="role" value="Founder, GreenPack Industries"></div>
+    </div>
+    <label for="title">Title</label>
+    <input id="title" placeholder="Article title">
+    <label for="body">Body <span class="hint">(HTML or plain text)</span></label>
+    <textarea id="body" placeholder="Paste an article, or pick a sample above."></textarea>
+    <div class="row">
+      <span class="grow" id="bodyStats">—</span>
+      <select id="bodyFormat" style="width:auto">
+        <option value="auto">format: auto</option><option value="html">html</option><option value="text">text</option>
+      </select>
+      <select id="biteFormat" style="width:auto" title="Bite format (Format)">
+        <option value="brief">Bite: Brief (paragraph)</option><option value="highlights">Bite: Highlights (bullets)</option>
+        <option value="brief_highlights">Bite: Brief + Highlights</option><option value="highlights_takeaway">Bite: Highlights + Takeaway</option>
+      </select>
+      <label title="Advanced Bite (Advanced): more facts and exact figures" style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+        <input type="checkbox" id="biteAdvanced"> Advanced Bite</label>
+    </div>
+    <div class="row">
+      <button class="primary" id="go">⚡ Publish as BONC Bite</button>
+      <button class="ghost" id="cancel" disabled>Cancel</button>
+      <span class="grow">Open this page in a second tab and start both to see the queue ("You're #2 in line").</span>
+    </div>
+
+    <details id="conn">
+      <summary>Connection</summary>
+      <label for="token">Service token <span class="hint">(only if SERVICE_TOKEN is set on the server; kept in this tab only)</span></label>
+      <input id="token" type="password" autocomplete="off" placeholder="Bearer token">
+    </details>
+  </section>
+
+  <!-- ============================ the Bite ============================ -->
+  <section>
+    <h2>2 · The Bite preview</h2>
+    <div class="steps" id="steps"></div>
+    <div class="status" id="status">Pick a sample or paste an article, then press <b>Publish as BONC Bite</b>.</div>
+
+    <div class="viewer">
+      <div class="phone" aria-label="BONC Bite card preview">
+        <div class="topbar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+          <span class="t"><svg viewBox="0 0 24 24" fill="#f5b301"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>BONC Bite</span>
+          <span class="pill">1 / 1</span>
+        </div>
+        <div class="cover">
+          <svg class="bolt" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+          <div class="big" id="coverText">BONC Bite</div>
+          <div class="mark">BONC</div>
+        </div>
+        <span class="srcchip" id="srcChip">Summary of Asha Rao's article</span>
+        <div class="headline" id="cardHeadline"><span class="placeholder">Headline appears here</span></div>
+        <div class="author">
+          <div class="avatar" id="avatar">AR</div>
+          <div><div class="n" id="cardAuthor">Asha Rao</div><div class="r" id="cardRole">Founder, GreenPack Industries · just now</div></div>
+        </div>
+        <div class="body" id="cardBody" style="white-space:pre-line"><span class="placeholder">The summary streams in here, word by word.</span></div>
+        <div id="cardTags" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12.5px;font-weight:600;color:#9cc3ff"></div>
+        <div class="meta"><span id="readTime">— sec read</span><span id="cardCount" class="count"></span></div>
+        <button class="readfull" id="readFull">Read full post</button>
+        <div class="actions">
+          <button id="like"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.5-9.3C1.1 8.3 3.3 5 6.7 5c2 0 3.4 1.1 4.3 2.4h2C13.9 6.1 15.3 5 17.3 5c3.4 0 5.6 3.3 4.2 6.7C19.5 16.4 12 21 12 21z"/></svg><span id="likeCount">128</span></button>
+          <button id="save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span>Save</span></button>
+          <button id="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v7h16v-7M12 3v13M7 8l5-5 5 5"/></svg><span>Share</span></button>
+          <span class="views"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>1.2k</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="editor" id="editor" hidden>
+          <h2>3 · Author reviews and edits</h2>
+          <label for="editHeadline">Headline <span class="count" id="hCount"></span></label>
+          <input id="editHeadline">
+          <label for="editSummary">Summary <span class="count" id="sCount"></span></label>
+          <textarea id="editSummary"></textarea>
+          <div class="hint">Characters are the visible characters inside the words. Spaces are not counted, and a
+            Hindi conjunct such as क्ष is one character. The server checks again on every save.</div>
+          <ul class="warnings" id="warnings"></ul>
+          <div class="row">
+            <button class="primary" id="publish">Publish (demo)</button>
+            <button class="ghost" id="regenerate">Regenerate</button>
+          </div>
+          <div id="verdict"></div>
+        </div>
+        <details id="detailsBox" open>
+          <summary>How it was made</summary>
+          <dl class="kv" id="kv"><dt>—</dt><dd>run a job to see timings</dd></dl>
+        </details>
+        <details>
+          <summary>Event stream (SSE)</summary>
+          <pre id="events">—</pre>
+        </details>
+        <details>
+          <summary>Raw result JSON</summary>
+          <pre id="raw">—</pre>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="history">
+    <h2>Runs in this tab</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Content</th><th>Result</th><th>Source</th><th>Chars</th><th>Attempts</th><th>Cut</th><th>Waited</th><th>First token</th><th>Total</th><th>Headline</th></tr></thead>
+        <tbody id="history"><tr><td colspan="11" class="empty">No runs yet.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="/demo/bite-length.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- the length rule
+// bite-length.js: the same rule as the server. It drives the live counters only; "Publish
+// (demo)" asks the server, whose answer is the one that counts.
+const { biteLength, readTimeSec: readTime } = window.BiteLength;
+function plainText(body) {
+  if (!/<\s*\/?\s*(p|div|br|h[1-6]|ul|ol|li|span|strong|em|b|i|a)\b/i.test(body)) return body;
+  const d = new DOMParser().parseFromString(body, "text/html");
+  d.querySelectorAll("script,style").forEach((n) => n.remove());
+  return d.body.textContent || "";
+}
+
+// ---------------------------------------------------------------- state
+let LIMITS = { max_chars: 750, headline_max_chars: 80 };
+let job = null;          // { id, lastEventId, done }
+let abortStream = null;
+let current = { headline: "", summary: "", warnings: [], streaming: false };
+let runNo = 0;
+const runs = [];
+let submittedAt = 0, startedAt = 0, eventLog = [], attemptNote = "";
+
+const token = () => { try { return sessionStorage.getItem("biteToken") || ""; } catch { return ""; } };
+$("token").value = token();
+$("token").addEventListener("input", () => { try { sessionStorage.setItem("biteToken", $("token").value.trim()); } catch {} });
+function headers(json) {
+  const h = {};
+  if (json) h["Content-Type"] = "application/json";
+  if (token()) h["Authorization"] = "Bearer " + token();
+  return h;
+}
+
+// ---------------------------------------------------------------- service chips
+async function refreshReady() {
+  try {
+    const r = await fetch("/ready");
+    const d = (await r.json()).Data || {};
+    LIMITS = d.limits || LIMITS;
+    const q = d.queue || {};
+    const chips = [
+      [`model server <b>${esc(d.model_server || "?")}</b>`, d.model_server === "ok" ? "good" : "bad"],
+      [`model <b>${esc(d.model || "?")}</b>`, ""],
+      [`prompt <b>${esc(d.prompt_version || "?")}</b>`, ""],
+      [`limit <b>${LIMITS.max_chars}</b> / headline <b>${LIMITS.headline_max_chars}</b> · spaces free`, ""],
+      [`queue <b>${q.Running ? 1 : 0}</b> running, <b>${q.Waiting ?? 0}</b> waiting`, ""],
+      [`auth <b>${esc(d.service_auth || "?")}</b>`, d.service_auth === "enforced" ? "good" : ""],
+    ];
+    $("chips").innerHTML = chips.map(([t, c]) => `<span class="chip ${c}">${t}</span>`).join("");
+  } catch {
+    $("chips").innerHTML = `<span class="chip bad">service unreachable</span>`;
+  }
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+// ---------------------------------------------------------------- samples
+async function loadSamples() {
+  try {
+    const r = await fetch("/demo/samples.json");
+    const rows = (await r.json()).Data || [];
+    $("samples").innerHTML = "";
+    rows.forEach((s) => {
+      const b = document.createElement("button");
+      b.className = "ghost"; b.textContent = s.label || s.id;
+      b.onclick = () => {
+        $("title").value = s.title || ""; $("body").value = s.body || "";
+        $("sourceType").value = s.source_type || "article"; $("contentId").value = s.id;
+        $("bodyFormat").value = s.body_format || "auto";
+        if (s.author) $("author").value = s.author;
+        if (s.author_role) $("role").value = s.author_role;
+        updateBodyStats(); renderCardChrome();
+      };
+      $("samples").appendChild(b);
+    });
+  } catch { /* samples are optional */ }
+}
+
+function updateBodyStats() {
+  const text = plainText($("body").value).replace(/\s+/g, " ").trim();
+  const n = biteLength(text);
+  if (!text) { $("bodyStats").textContent = "—"; return; }
+  $("bodyStats").innerHTML = n <= LIMITS.max_chars
+    ? `<b>${n}</b> characters: fits in ${LIMITS.max_chars}, so the author's own text is offered (no model).`
+    : `<b>${n.toLocaleString()}</b> characters: over ${LIMITS.max_chars}, so the model will summarize it.`;
+}
+$("body").addEventListener("input", updateBodyStats);
+
+// ---------------------------------------------------------------- the card
+const SOURCE_LABEL = { article: "article", network_article: "network article", post: "post", group_post: "group post" };
+function initials(name) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return (parts.slice(0, 2).map((p) => [...p][0]).join("") || "?").toUpperCase();
+}
+function renderCardChrome() {
+  const name = $("author").value.trim();
+  const label = SOURCE_LABEL[$("sourceType").value] || "article";
+  $("srcChip").textContent = name ? `Summary of ${name}'s ${label}` : `Summary of this ${label}`;
+  $("cardAuthor").textContent = name || "Author";
+  $("cardRole").textContent = ($("role").value.trim() ? $("role").value.trim() + " · " : "") + "just now";
+  $("avatar").textContent = initials(name || "?");
+}
+["author", "role", "sourceType"].forEach((id) => $(id).addEventListener("input", renderCardChrome));
+
+function flaggedNumbers() {
+  const w = current.warnings.find((x) => x.Code === "number_not_in_source");
+  return w ? w.Values : [];
+}
+function fillWithMarks(el, text, numbers) {
+  el.textContent = "";
+  if (!numbers.length) { el.textContent = text; return; }
+  const re = /[0-9०-९]+(?:[.,][0-9०-९]+)*/g;
+  let last = 0, m;
+  const norm = (s) => s.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966)).replace(/,/g, "");
+  while ((m = re.exec(text))) {
+    if (numbers.includes(norm(m[0]))) {
+      el.append(text.slice(last, m.index));
+      const mk = document.createElement("mark"); mk.textContent = m[0]; mk.title = "Not found in the article. Check it.";
+      el.append(mk); last = m.index + m[0].length;
+    }
+  }
+  el.append(text.slice(last));
+}
+function renderCard() {
+  const h = current.headline, s = current.summary;
+  const hEl = $("cardHeadline"), bEl = $("cardBody");
+  if (h) fillWithMarks(hEl, h, flaggedNumbers()); else hEl.innerHTML = `<span class="placeholder">Headline appears here</span>`;
+  if (s) fillWithMarks(bEl, s, flaggedNumbers()); else bEl.innerHTML = `<span class="placeholder">${current.streaming ? "…" : "The summary streams in here, word by word."}</span>`;
+  hEl.classList.toggle("caret", current.streaming && !s);
+  bEl.classList.toggle("caret", current.streaming && !!s);
+  $("cardTags").textContent = (current.hashtags || []).join("  ");
+  $("coverText").textContent = h || "BONC Bite";
+  $("readTime").textContent = s ? `${readTime(s)} sec read` : "— sec read";
+  const n = biteLength(s);
+  $("cardCount").textContent = s ? `${n} / ${LIMITS.max_chars}` : "";
+  $("cardCount").classList.toggle("over", n > LIMITS.max_chars);
+}
+
+let liked = false, saved = false;
+$("like").onclick = () => { liked = !liked; $("like").classList.toggle("on", liked); $("likeCount").textContent = 128 + (liked ? 1 : 0); };
+$("save").onclick = () => { saved = !saved; $("save").classList.toggle("saved", saved); };
+$("share").onclick = () => setStatus("Share would open the system share sheet with a link to this Bite.", "");
+$("readFull").onclick = () => setStatus("“Read full post” deep-links to the source post (ContentId " + ($("contentId").value || "—") + ").", "");
+
+// ---------------------------------------------------------------- progress
+const STEPS = [["queued", "In line"], ["started", "Reading article"], ["headline", "Headline"], ["summary", "Summary"], ["checked", "Length check"], ["ready", "Ready for review"]];
+function setStep(key) {
+  const idx = STEPS.findIndex(([k]) => k === key);
+  $("steps").innerHTML = STEPS.map(([k, label], i) =>
+    `<span class="step ${i < idx ? "done" : i === idx ? "on" : ""}">${label}</span>`).join(`<span class="arrow">→</span>`);
+}
+function setStatus(html, kind) { $("status").className = "status " + (kind || ""); $("status").innerHTML = html; }
+function fmtWait(sec) { return sec == null ? "" : sec < 60 ? `about ${Math.max(5, Math.round(sec / 5) * 5)} s` : `about ${Math.round(sec / 60)} min`; }
+setStep("");
+
+// ---------------------------------------------------------------- run a job
+$("go").onclick = start;
+$("regenerate").onclick = start;
+$("cancel").onclick = async () => {
+  if (!job) return;
+  await fetch(`/v1/bite/jobs/${job.id}`, { method: "DELETE", headers: headers(false) });
+};
+
+function busy(on) { $("go").disabled = on; $("regenerate").disabled = on; $("cancel").disabled = !on; }
+
+async function start() {
+  if (abortStream) abortStream.abort();
+  const payload = {
+    Title: $("title").value, Body: $("body").value, BodyFormat: $("bodyFormat").value,
+    SourceType: $("sourceType").value, ContentId: $("contentId").value.trim() || null,
+    Format: $("biteFormat").value,
+    Advanced: $("biteAdvanced").checked,
+  };
+  current = { headline: "", summary: "", warnings: [], streaming: false };
+  eventLog = []; attemptNote = ""; $("events").textContent = ""; $("raw").textContent = "—"; $("verdict").innerHTML = "";
+  $("editor").hidden = true; renderCardChrome(); renderCard();
+  submittedAt = performance.now(); startedAt = 0;
+  busy(true); setStep("queued"); setStatus("Sending the article…", "");
+  let r, body;
+  try {
+    r = await fetch("/v1/bite/jobs", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
+    body = await r.json();
+  } catch (e) { busy(false); return failed("unavailable", "The Bite service is not reachable."); }
+  if (!body.Success) {
+    busy(false);
+    const code = body.Data && body.Data.code;
+    if (r.status === 401) return failed(code, "The service wants a token. Open <b>Connection</b> and paste it.");
+    return failed(code, esc(body.Message));
+  }
+  const d = body.Data;
+  job = { id: d.JobId, lastEventId: 0, done: false };
+  if (r.status === 202 && body.Message.includes("already")) setStatus("A job for this content id is already running. Following it.", "warn");
+  if (d.Status === "succeeded") return finish(d.Result);
+  stream();
+}
+
+async function stream(attempt = 0) {
+  const ctl = new AbortController(); abortStream = ctl;
+  const h = headers(false);
+  if (job.lastEventId) h["Last-Event-ID"] = String(job.lastEventId);
+  try {
+    const r = await fetch(`/v1/bite/jobs/${job.id}/stream`, { headers: h, signal: ctl.signal });
+    if (!r.ok) { const b = await r.json(); busy(false); return failed(b.Data && b.Data.code, esc(b.Message)); }
+    const reader = r.body.getReader(); const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) { handleBlock(buf.slice(0, i)); buf = buf.slice(i + 2); }
+    }
+  } catch (e) { if (ctl.signal.aborted) return; }
+  if (!job.done && attempt < 5) setTimeout(() => stream(attempt + 1), 1000);  // dropped: resume from Last-Event-ID
+}
+
+function handleBlock(block) {
+  let id = null, kind = null, data = null;
+  for (const line of block.split("\n")) {
+    if (line.startsWith("id: ")) id = +line.slice(4);
+    else if (line.startsWith("event: ")) kind = line.slice(7);
+    else if (line.startsWith("data: ")) data = JSON.parse(line.slice(6));
+  }
+  if (!kind) return;
+  if (id) job.lastEventId = id;
+  logEvent(id, kind, data);
+  switch (kind) {
+    case "queue":
+      setStep("queued");
+      setStatus(`You're <b>#${data.Position}</b> in line · ${fmtWait(data.EstimatedWaitSec)}`, "");
+      break;
+    case "started":
+      startedAt = performance.now();
+      current.streaming = true; setStep("started");
+      setStatus("Reading the article… On a CPU server, this part takes the longest before the first word.", "");
+      renderCard(); break;
+    case "headline":
+      setStep("headline"); setStatus("Writing the headline…" + attemptNote, attemptNote ? "warn" : "");
+      current.headline += data.Delta; renderCard(); break;
+    case "summary":
+      setStep("summary"); setStatus("Writing the summary…" + attemptNote, attemptNote ? "warn" : "");
+      current.summary += data.Delta; renderCard(); break;
+    case "reset":
+      current.headline = ""; current.summary = ""; renderCard();
+      attemptNote = ` (attempt ${data.Attempt}: ${data.Reason === "too_long" ? "the first one was too long"
+        : data.Reason === "too_short" ? "the first one was too short"
+        : data.Reason === "missing_facts" ? "the first one left out figures" : data.Reason === "wrong_language" ? "the first one was in another language" : data.Reason === "repeated_points" ? "the first one repeated itself" : "the first one was not valid"})`;
+      setStatus(data.Reason === "too_long"
+        ? `Too long. Asking the model to shorten it (attempt ${data.Attempt}).`
+        : data.Reason === "too_short"
+        ? `Too short for a long article. Asking the model for more detail (attempt ${data.Attempt}).`
+        : data.Reason === "missing_facts"
+        ? `Advanced Bite left out figures from the article. Asking the model to put them in (attempt ${data.Attempt}).`
+        : `The output was not valid. Trying again (attempt ${data.Attempt}).`, "warn");
+      break;
+    case "done": job.done = true; setStep("checked"); finish(data.Result); break;
+    case "failed": job.done = true; busy(false); failed(data.code, esc(data.message)); break;
+    case "cancelled": job.done = true; busy(false); current.streaming = false; renderCard();
+      setStep(""); setStatus("Cancelled.", "warn"); addRun("cancelled", null); break;
+  }
+}
+
+function logEvent(id, kind, data) {
+  const last = eventLog[eventLog.length - 1];
+  if (last && (kind === "headline" || kind === "summary") && last.kind === kind) {
+    last.text += data.Delta; last.to = id; last.n++;
+  } else {
+    eventLog.push({ from: id, to: id, kind, n: 1, text: data && data.Delta != null ? data.Delta : JSON.stringify(data) });
+  }
+  $("events").textContent = eventLog.map((e) => {
+    const ids = e.from === e.to ? `#${e.from}` : `#${e.from}-${e.to}`;
+    const short = e.text.length > 160 ? e.text.slice(0, 160) + "…" : e.text;
+    return `${ids.padEnd(9)} ${e.kind.padEnd(9)} ${e.n > 1 ? `(${e.n} deltas) ` : ""}${short}`;
+  }).join("\n");
+}
+
+function finish(result) {
+  busy(false);
+  current = { headline: result.Headline, summary: result.Summary, hashtags: result.Hashtags || [],
+              warnings: result.Warnings || [], streaming: false };
+  renderCard(); setStep("ready");
+  const isOriginal = result.Source === "original";
+  setStatus(isOriginal
+    ? `The article already fits in ${result.MaxChars} characters, so the author's own text is offered. No model was used.`
+    : `Draft ready: <b>${result.CharCount}</b> / ${result.MaxChars} characters. The author reviews it before anything is published.`, "ok");
+  $("editHeadline").value = result.Headline; $("editSummary").value = result.Summary;
+  $("editor").hidden = false; updateEditCounts(); renderWarnings();
+  $("raw").textContent = JSON.stringify(result, null, 2);
+  renderDetails(result);
+  addRun("ok", result);
+}
+
+function failed(code, message) {
+  current.streaming = false; renderCard(); setStep("");
+  setStatus(`Couldn't write this one (<code>${esc(code || "error")}</code>): ${message}
+    <button class="ghost" id="manual">Write it myself</button>`, "bad");
+  const m = $("manual");
+  if (m) m.onclick = () => {
+    current = { headline: $("title").value.trim(), summary: "", warnings: [], streaming: false };
+    $("editHeadline").value = current.headline; $("editSummary").value = "";
+    $("editor").hidden = false; updateEditCounts(); renderWarnings(); renderCard(); $("editSummary").focus();
+  };
+  addRun("failed", null, code);
+}
+
+function renderWarnings() {
+  const text = {
+    number_not_in_source: (v) => `Check these numbers. They don't appear in the article: <b>${v.map(esc).join(", ")}</b>`,
+    script_mismatch: (v) => `The summary is in a different script from the article (${esc(v[0])} → ${esc(v[1])}).`,
+    language_mismatch: (v) => `The summary is in a different language from the article (${esc(v[0])} → ${esc(v[1])}).`,
+    summary_cut: (v) => `We shortened this (${esc(v[0])} cut). Check the ending.`,
+    input_truncated: () => `Long article: the model saw its start, headings and last paragraph.`,
+    model_stopped_early: () => `The model hit its length cap mid-sentence. The unfinished sentence was removed.`,
+  };
+  $("warnings").innerHTML = current.warnings.map((w) => `<li>${(text[w.Code] || (() => esc(w.Code)))(w.Values || [])}</li>`).join("");
+}
+
+function updateEditCounts() {
+  const h = $("editHeadline").value.trim(), s = $("editSummary").value.trim();
+  const hn = biteLength(h), sn = biteLength(s);
+  $("hCount").textContent = `${hn} / ${LIMITS.headline_max_chars}`;
+  $("sCount").textContent = `${sn} / ${LIMITS.max_chars} · spaces not counted`;
+  $("hCount").classList.toggle("over", hn > LIMITS.headline_max_chars);
+  $("sCount").classList.toggle("over", sn > LIMITS.max_chars);
+}
+["editHeadline", "editSummary"].forEach((id) => $(id).addEventListener("input", () => {
+  current.headline = $("editHeadline").value; current.summary = $("editSummary").value;
+  updateEditCounts(); renderCard(); $("verdict").innerHTML = "";
+}));
+
+$("publish").onclick = async () => {
+  const payload = { Headline: $("editHeadline").value, Summary: $("editSummary").value };
+  try {
+    const r = await fetch("/v1/bite/measure", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
+    const d = (await r.json()).Data;
+    if (!d || d.code) throw new Error(d ? d.message : "no answer");
+    $("verdict").className = "verdict " + (d.Ok ? "ok" : "bad");
+    $("verdict").innerHTML = d.Ok
+      ? `The server would accept this: headline ${d.Headline.Length}/${d.Headline.Max}, summary ${d.Summary.Length}/${d.Summary.Max}, ${d.ReadTimeSec} sec read. (Demo only, so nothing was stored.)`
+      : `The server would refuse this save: headline ${d.Headline.Length}/${d.Headline.Max}, summary ${d.Summary.Length}/${d.Summary.Max}. Both must be non-empty and within the limit.`;
+  } catch (e) {
+    $("verdict").className = "verdict bad"; $("verdict").textContent = "Could not check: " + e.message;
+  }
+};
+
+function renderDetails(r) {
+  const t = r.Timing || {};
+  const waited = startedAt ? Math.round(startedAt - submittedAt) : 0;
+  const rows = [
+    ["Source", r.Source === "original" ? "original text (no model)" : "model"],
+    ["Characters", `${r.CharCount} / ${r.MaxChars} (headline ${r.HeadlineCharCount} / ${r.HeadlineMaxChars}) · rule ${r.CountRule}`],
+    ["Attempts", r.Attempts], ["Cut", r.Cut], ["Script", r.Script], ["Language", r.Language || "—"], ["Input truncated", r.InputTruncated ? "yes" : "no"],
+    ["Model", r.Model || "—"], ["Prompt", r.PromptVersion || "—"],
+    ["Waited in line", r.Source === "original" ? "—" : `${(waited / 1000).toFixed(1)} s`],
+    ["First token", t.TtftMs != null ? `${(t.TtftMs / 1000).toFixed(1)} s` : "—"],
+    ["Generation total", t.TotalMs != null ? `${(t.TotalMs / 1000).toFixed(1)} s` : "—"],
+    ["Prompt tokens", t.PromptTokens ?? "—"], ["Completion tokens", t.CompletionTokens ?? "—"],
+  ];
+  $("kv").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+}
+
+function addRun(outcome, r, code) {
+  runNo++;
+  const waited = startedAt ? (startedAt - submittedAt) / 1000 : null;
+  runs.unshift({ n: runNo, content: $("contentId").value || $("title").value.slice(0, 30) || "—", outcome, code, r, waited });
+  $("history").innerHTML = runs.map((x) => {
+    const tag = x.outcome === "ok" ? `<span class="tag ok">ok</span>` : x.outcome === "cancelled"
+      ? `<span class="tag warn">cancelled</span>` : `<span class="tag bad">${esc(x.code || "failed")}</span>`;
+    const r = x.r || {}; const t = r.Timing || {};
+    const s = (ms) => ms == null ? "—" : (ms / 1000).toFixed(1) + " s";
+    return `<tr><td>${x.n}</td><td>${esc(x.content)}</td><td>${tag}</td><td>${esc(r.Source || "—")}</td>
+      <td>${r.CharCount ?? "—"}</td><td>${r.Attempts ?? "—"}</td><td>${esc(r.Cut || "—")}</td>
+      <td>${x.waited == null ? "—" : x.waited.toFixed(1) + " s"}</td><td>${s(t.TtftMs)}</td><td>${s(t.TotalMs)}</td>
+      <td class="text">${esc(r.Headline || "")}</td></tr>`;
+  }).join("");
+}
+
+// ---------------------------------------------------------------- boot
+renderCardChrome(); renderCard();
+refreshReady(); setInterval(refreshReady, 5000);
+loadSamples();
+</script>
+</body>
+</html>

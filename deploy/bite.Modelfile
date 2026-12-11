@@ -1,0 +1,30 @@
+# BONC B&G AI, the Bite model: Qwen3.5 2B set up for writing Bites. deploy/model.sh builds it on
+# the server as "bonc-bg-ai" (BITE_MODEL), replacing the FROM line with OLLAMA_MODEL and adding
+# this box's num_thread and num_ctx. On a laptop:
+#   ollama pull qwen3.5:2b
+#   ollama create bonc-bg-ai -f deploy/bite.Modelfile
+#   then LLM_MODEL=bonc-bg-ai in bite_service/.env
+#
+# No SYSTEM or TEMPLATE here: the service sends its own system prompt (config/prompts/) and a JSON
+# schema with every request, and keeps Qwen's own chat template. Thinking is turned off per request
+# (llm.extra_body.reasoning_effort: none) - Ollama has no Modelfile switch for it.
+
+# qwen3.5:2b is the Q8_0 build (2.7 GB), the closest Ollama has to the full model; q4_K_M (1.9 GB)
+# writes faster on a CPU but rounds the weights harder.
+FROM qwen3.5:2b
+
+# Qwen3.5's defaults (temperature 1, top_p 0.95, presence_penalty 1.5) are its THINKING-mode
+# settings, made for long open answers. A Bite is a short, faithful rewrite of one article:
+# low temperature, Qwen's non-thinking top_p/top_k, and no presence penalty - that penalty pushes
+# the model away from words it has already used, and a Bite must repeat the article's own names
+# and figures exactly. The request's temperature (llm.temperature) wins over this one.
+PARAMETER temperature 0.3
+PARAMETER top_p 0.8
+PARAMETER top_k 20
+PARAMETER min_p 0
+PARAMETER presence_penalty 0
+PARAMETER repeat_penalty 1
+
+# A cap against runaway output, not a target: the request's max_tokens (llm.max_tokens, plus
+# advanced.extra_output_tokens) wins over it. Hindi costs ~1 token per character.
+PARAMETER num_predict 1200

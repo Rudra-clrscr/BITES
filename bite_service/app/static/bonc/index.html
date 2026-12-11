@@ -1,0 +1,1046 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home · BONC Network (BONC Bite)</title>
+<link rel="stylesheet" href="/bonc/bonc.css?v=2.6">
+</head>
+<body>
+<!-- Front-end for BONC Bite in the BONC Network web look.
+     Members, posts and Bites live in browser; summarizer and length check call /v1/bite.
+     Includes interactive Story Viewer, Audio Narration, Admin Portal (Logs & Settings). -->
+<header class="topbar">
+  <a class="logo" href="#" id="brandLogo" aria-label="BONC Network">
+    <span class="logo-word"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></span>
+    <span class="logo-sub">Network</span>
+  </a>
+  <div class="search">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="search" placeholder="Search products, services, bites or businesses" aria-label="Search">
+    <button class="ai-pill" type="button">✨ AI</button>
+  </div>
+  <div class="topbar-actions">
+    <button class="create-bite-top-btn" id="topCreateBiteBtn" title="Paste article content and create a BONC Bite directly">
+      <span>⚡ Create Bite</span>
+    </button>
+    <button class="admin-top-btn" id="topAdminBtn" title="Switch to Admin Portal">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>Admin Tab</span>
+    </button>
+    <div class="me" id="me" title="Demo: who you are posting as (change it in Demo controls)">
+      <span class="avatar sq" id="meAvatar">RP</span>
+      <span class="me-name"><b id="meName">Rudra Pratap Singh</b><small id="meRole">Packaging Innovator &amp; Business Director</small></span>
+    </div>
+  </div>
+</header>
+
+<div class="frame">
+  <aside class="rail" aria-label="Sections">
+    <button class="rail-btn light" title="Profile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></button>
+    <button class="rail-btn light active" id="railHome" title="Home Feed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></button>
+    <span class="rail-sep"></span>
+    <button class="rail-btn" title="Articles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></button>
+    <button class="rail-btn" title="Community"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="3"/><circle cx="5" cy="10" r="2.2"/><circle cx="19" cy="10" r="2.2"/><path d="M6 19c0-3.3 2.7-5 6-5s6 1.7 6 5zM0.8 18c0-2.3 1.7-4 4.2-4 .9 0 1.6.2 2.2.5A6 6 0 0 0 5 18zM23.2 18c0-2.3-1.7-4-4.2-4-.9 0-1.6.2-2.2.5A6 6 0 0 1 19 18z"/></svg></button>
+    <button class="rail-btn" title="Careers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg></button>
+    <button class="rail-btn" title="Blogs"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 5c3-1 6-1 9 1v14c-3-2-6-2-9-1zM22 5c-3-1-6-1-9 1v14c3-2 6-2 9-1z"/></svg></button>
+    <span class="rail-sep"></span>
+    <button class="rail-btn" title="Add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h11M4 12h11M4 18h7M18 14v6M15 17h6"/></svg></button>
+    <button class="rail-btn" title="Help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg></button>
+    <button class="rail-btn" id="railCreateBite" title="Paste &amp; Create Bite (Direct AI)">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+    </button>
+    <span class="rail-sep"></span>
+    <button class="rail-btn admin-rail-btn" id="railAdmin" title="Admin Portal (Logs &amp; Settings)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span class="rail-badge">Admin</span>
+    </button>
+  </aside>
+
+  <!-- ===================== MAIN CONTENT ===================== -->
+  <main class="main">
+    
+    <!-- ===================== 1. HOME VIEW ===================== -->
+    <div id="homeView">
+      <div class="page-title-row">
+        <div>
+          <h1>Welcome to <span class="logo-inline"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></span> Network</h1>
+          <p class="subtitle">Start building your Networking Ecosystem with quick 30-second bites</p>
+        </div>
+      </div>
+
+      <!-- ===================== BONC Bites strip ===================== -->
+      <section class="bites" aria-labelledby="bites-title">
+        <div class="bites-head">
+          <div class="bites-head-title">
+            <h2 id="bites-title"><span class="bolt">⚡</span> BONC Bites</h2>
+            <small class="bites-tagline">30-second reads from your network</small>
+            <span class="new-tag">REELS</span>
+          </div>
+          <div class="bites-head-actions">
+            <span class="bites-counter" id="bitesCountBadge">3 available</span>
+            <button class="scroll-arrow" id="bitesPrevBtn" aria-label="Previous Bites" title="Scroll left">‹</button>
+            <button class="scroll-arrow" id="bitesNextBtn" aria-label="Next Bites" title="Scroll right">›</button>
+          </div>
+        </div>
+        <div class="bites-row-wrapper">
+          <div class="bites-row" id="bitesRow"></div>
+        </div>
+      </section>
+
+      <!-- ===================== composer ===================== -->
+      <section class="composer card">
+        <span class="avatar sq big" id="composerAvatar">AR</span>
+        <div class="composer-main">
+          <div class="composer-modes">
+            <button class="mode" id="openArticle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span class="logo-inline sm"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></span> Articles</button>
+            <button class="mode" id="focusQuick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Quick <span class="logo-inline sm"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></span></button>
+          </div>
+          <div class="composer-row">
+            <textarea id="quickText" rows="1" placeholder="What are you BONCed about today?"></textarea>
+            <button class="btn btn-primary bonc-it" id="quickPost"><i>BONC it</i></button>
+          </div>
+        </div>
+      </section>
+
+      <nav class="feed-tabs" id="feedTabs">
+        <button class="ftab active" data-filter="all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>All BONC <i>it</i></button>
+        <button class="ftab" data-filter="post"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>Quick BONC</button>
+        <button class="ftab" data-filter="article"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>BONC Articles</button>
+        <button class="ftab ftab-bites" data-filter="bites"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>⚡ BONC Bites</button>
+        <button class="ftab ftab-create" data-filter="create-bite" id="tabCreateBite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3M12 18v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M3 12h3M18 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>⚡ Create BONC Bite</button>
+      </nav>
+
+      <!-- ===================== Create BONC Bite 2-Step Flow ===================== -->
+      <section id="createBitePanel" class="cb-shell" hidden>
+        <div class="cb-topbar">
+          <button type="button" class="cb-back-btn" id="cbBackBtn" aria-label="Back">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+          </button>
+          <div class="cb-topbar-title">
+            <h2>Create BONC Bite</h2>
+            <small id="cbStepLabel">Step 1 of 2 · Write or pick a post</small>
+          </div>
+          <button type="button" class="cb-preview-trigger" id="cbOpenPreviewBtn" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
+            <span>Preview</span>
+          </button>
+        </div>
+
+        <!-- STEP 1 OF 2: Write, Paste Article for AI, or Pick a BONC Post -->
+        <div id="cbStep1" class="cb-step1">
+          <button type="button" class="cb-own-hero" id="cbWriteOwnBtn">
+            <div class="cb-own-hero-ico">✍️</div>
+            <div class="cb-own-hero-text">
+              <b>Write your own Bite</b>
+              <span>Write it in your words. Add a photo, or post it as a text card.</span>
+            </div>
+            <span class="cb-own-hero-arrow">›</span>
+          </button>
+
+          <!-- Paste Whole Article Content for AI (POST /v1/bite/jobs, "Wait": true) -->
+          <div class="cb-paste-card card">
+            <div class="cb-paste-head">
+              <div>
+                <div class="cb-badge-row">
+                  <span class="bite-pill">✨ EXTERNAL ARTICLE → AI BITE</span>
+                  <code class="cb-endpoint-tag">POST /v1/bite/jobs</code>
+                </div>
+                <h3>Paste a full article from outside BONC</h3>
+                <p class="muted small">Copy and paste any article from outside the BONC platform — AI processes it and creates the Bite into Step 2.</p>
+              </div>
+              <button type="button" class="btn btn-outline xs" id="cbClearBtn">Clear</button>
+            </div>
+            <div class="field">
+              <label for="cbTitle">Article Title <span class="muted small">(optional)</span></label>
+              <input class="input" id="cbTitle" maxlength="1000" placeholder="Enter or paste article title">
+            </div>
+            <div class="field">
+              <label for="cbBody">Whole Article Content <span class="req">*</span> <span class="counter inline" id="cbBodyCount">0 chars</span></label>
+              <textarea class="input cb-body-area" id="cbBody" rows="6" placeholder="Copy and paste the whole article content here (plain text or HTML)…"></textarea>
+            </div>
+            <div class="field">
+              <div class="format-pick-label">Bite Format</div>
+              <div class="format-pick" id="cbFormatPick" role="radiogroup" aria-label="AI Bite format"></div>
+            </div>
+            <label class="adv-toggle" for="cbAdvanced">
+              <input type="checkbox" id="cbAdvanced" role="switch">
+              <span class="sw" aria-hidden="true"></span>
+              <span class="txt"><b>Advanced Bite</b><small>Extract facts and exact figures from the pasted article.</small></span>
+            </label>
+            <details class="cb-more-fields">
+              <summary>Additional API fields (BodyFormat, SourceType, ContentId, IncludeFacts)</summary>
+              <div class="cb-more-inner">
+                <div class="field two">
+                  <div>
+                    <label for="cbBodyFormat">BodyFormat</label>
+                    <select class="select sm" id="cbBodyFormat">
+                      <option value="auto">auto (detect HTML or text)</option>
+                      <option value="text">text</option>
+                      <option value="html">html</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="cbSourceType">SourceType</label>
+                    <select class="select sm" id="cbSourceType">
+                      <option value="article">article</option>
+                      <option value="network_article">network_article</option>
+                      <option value="post">post</option>
+                      <option value="group_post">group_post</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field two">
+                  <div>
+                    <label for="cbContentId">ContentId <span class="muted small">(optional)</span></label>
+                    <input class="input sm" id="cbContentId" maxlength="128" placeholder="Optional external id">
+                  </div>
+                  <div>
+                    <label for="cbIncludeFacts">IncludeFacts <span class="muted small">(optional, one per line)</span></label>
+                    <textarea class="input sm" id="cbIncludeFacts" rows="1" placeholder="Facts to include"></textarea>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <div id="cbStep1Status" class="banner" hidden></div>
+            <button type="button" class="btn btn-primary cb-ai-submit" id="cbSubmit">⚡ Process with AI &amp; Create Bite</button>
+          </div>
+
+          <!-- Or summarise a BONC post (Image 5) -->
+          <div class="cb-posts-section">
+            <h3 class="cb-sec-title">Or summarise a BONC post</h3>
+            <div class="cb-info-banner">
+              <span class="cb-info-ico">✨</span>
+              <span>Pick any post or article. Its title, image and content are fetched automatically — AI summarises it to fit 750 characters.</span>
+            </div>
+            <div class="cb-search-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input type="search" id="cbPostSearch" placeholder="Search posts, articles or people">
+            </div>
+            <div class="cb-post-filters" id="cbPostFilters">
+              <button type="button" class="cb-pill active" data-post-filter="all">All</button>
+              <button type="button" class="cb-pill" data-post-filter="post">Quick BONC</button>
+              <button type="button" class="cb-pill" data-post-filter="article">Articles</button>
+            </div>
+            <div class="cb-post-list" id="cbPostList"></div>
+            <div class="cb-selected-bar" id="cbSelectedPostBar" hidden>
+              <img class="cb-selected-thumb" id="cbSelectedPostThumb" src="" alt="" hidden>
+              <div class="cb-selected-info">
+                <small>Selected · all fields filled above</small>
+                <b id="cbSelectedPostTitle">—</b>
+              </div>
+              <div class="cb-selected-actions">
+                <button type="button" class="btn btn-outline xs" id="cbClearSelectedPostBtn">Clear</button>
+                <button type="button" class="btn btn-primary sm" id="cbCreateFromPostBtn">⚡ Create Bite</button>
+              </div>
+            </div>
+            <div id="cbPostStatus" class="banner" hidden></div>
+          </div>
+        </div>
+
+        <!-- STEP 2 OF 2: Write & post / Review & post -->
+        <div id="cbStep2" class="cb-step2" hidden>
+          <div class="cb-mode-card">
+            <img class="cb-mode-thumb" id="cbModeThumb" src="" alt="" hidden>
+            <div class="cb-mode-ico" id="cbModeIco">✍️</div>
+            <div class="cb-mode-text">
+              <b id="cbModeTitle">Your own Bite</b>
+              <small id="cbModeDesc">Write it in your words. Add a photo, or post it as a text card.</small>
+            </div>
+            <button type="button" class="btn-text-link" id="cbChangeModeBtn">Change</button>
+          </div>
+
+          <div class="banner" id="cbStatus" hidden></div>
+
+          <!-- Cover: photo (optional) or a text card -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Cover</b> <span class="muted">photo (optional) or a text card</span></div>
+            <div class="cb-cover-card" id="cbCoverCard" data-color="blue" data-font="default">
+              <img class="cb-cover-photo" id="cbCoverPhotoImg" src="" alt="" hidden>
+              <div class="cb-cover-photo-scrim" id="cbCoverPhotoScrim" hidden></div>
+              <span class="cb-cover-pill" id="cbCoverTypePill">Text card</span>
+              <div class="cb-cover-content" id="cbCoverTextOverlay">
+                <div class="cb-cover-title" id="cbCoverTitlePreview">Your title shows here</div>
+                <div class="cb-cover-tagline" id="cbCoverTaglinePreview" hidden></div>
+              </div>
+              <div class="cb-cover-actions">
+                <button type="button" class="cb-cover-btn" id="cbEditPhotoBtn" hidden>✏️ Edit</button>
+                <button type="button" class="cb-cover-btn" id="cbAddPhotoBtn">🖼️ Add photo</button>
+                <button type="button" class="cb-cover-btn" id="cbRemovePhotoBtn" hidden>🗑️ Remove</button>
+              </div>
+              <input type="file" id="cbPhotoFile" accept="image/*" hidden>
+            </div>
+            <div class="cb-photo-url-row" id="cbPhotoUrlRow" hidden>
+              <input type="text" class="input sm" id="cbPhotoUrlInput" placeholder="Paste image link (https://...)">
+              <button type="button" class="btn btn-outline xs" id="cbApplyPhotoUrlBtn">Apply</button>
+              <button type="button" class="btn btn-outline xs" id="cbCancelPhotoUrlBtn">Close</button>
+            </div>
+          </div>
+
+          <!-- Background / Card colour -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b id="cbBgLabel">Card colour</b></div>
+            <div class="cb-swatches" id="cbSwatches" role="radiogroup" aria-label="Background">
+              <button type="button" class="cb-swatch cb-swatch-blur" id="cbBlurSwatch" data-color="blur" aria-label="Blurred photo background" title="Blur photo behind Bite" hidden>
+                <span class="blur-dots"></span>
+              </button>
+              <button type="button" class="cb-swatch active" data-color="blue" aria-label="Blue" style="background:linear-gradient(135deg,#1d63c6,#0b3270)">✓</button>
+              <button type="button" class="cb-swatch" data-color="red" aria-label="Red" style="background:linear-gradient(135deg,#df3a36,#971c1c)"></button>
+              <button type="button" class="cb-swatch" data-color="green" aria-label="Green" style="background:linear-gradient(135deg,#0f8a5f,#094b34)"></button>
+              <button type="button" class="cb-swatch" data-color="purple" aria-label="Purple" style="background:linear-gradient(135deg,#6f38d4,#3f1887)"></button>
+              <button type="button" class="cb-swatch" data-color="teal" aria-label="Teal" style="background:linear-gradient(135deg,#15829c,#09455a)"></button>
+              <button type="button" class="cb-swatch" data-color="dark" aria-label="Dark" style="background:linear-gradient(135deg,#242c3c,#0e121a)"></button>
+            </div>
+            <p class="cb-helper-note" id="cbBgNote">No photo needed — your Bite posts as a text card in this colour. Tap "Add photo" for one from your gallery or a link.</p>
+          </div>
+
+          <!-- Highlight tagline -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Highlight tagline</b> <span class="muted">optional · on the cover</span></div>
+            <button type="button" class="cb-outline-pill" id="cbAddTaglineBtn">+ Add a tagline</button>
+            <div class="cb-tagline-row" id="cbTaglineRow" hidden>
+              <input class="input" id="cbTaglineInput" maxlength="100" placeholder="Short highlight shown on the cover card">
+              <button type="button" class="btn btn-outline xs" id="cbRemoveTaglineBtn">✕</button>
+            </div>
+          </div>
+
+          <!-- Font -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Font</b> <span class="muted">for the title and tagline</span></div>
+            <div class="cb-fonts" id="cbFontPick" role="radiogroup" aria-label="Cover font">
+              <button type="button" class="cb-font-pill active" data-font="default"><span class="aa f-default">Aa</span> Default</button>
+              <button type="button" class="cb-font-pill" data-font="serif"><span class="aa f-serif">Aa</span> Serif</button>
+              <button type="button" class="cb-font-pill" data-font="mono"><span class="aa f-mono">Aa</span> Mono</button>
+              <button type="button" class="cb-font-pill" data-font="hand"><span class="aa f-hand">Aa</span> Hand</button>
+              <button type="button" class="cb-font-pill" data-font="casual"><span class="aa f-casual">Aa</span> Casual</button>
+              <button type="button" class="cb-font-pill" data-font="condensed"><span class="aa f-condensed">Aa</span> Condensed</button>
+            </div>
+          </div>
+
+          <!-- Title -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Title</b></div>
+            <input class="input cb-title-input" id="cbTitle2" placeholder="Give your Bite a clear title">
+            <div class="cb-right-counter" id="cbHCount">0 / 80</div>
+          </div>
+
+          <!-- Key points -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Key points</b> <span class="muted">optional · up to 3</span></div>
+            <p class="cb-helper-note">Shown in a box above your summary — what should readers remember?</p>
+            <div class="cb-keypoints-list" id="cbKeyPointsList"></div>
+            <button type="button" class="cb-outline-pill" id="cbAddKeyPointBtn">+ Add a key point</button>
+          </div>
+
+          <!-- Summary -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Summary</b> <span class="muted" id="cbSummaryLimitHint">max 750 · #hashtags and @mentions</span></div>
+            <textarea class="input cb-summary-area" id="cbSummary2" rows="6" placeholder="Share an idea, a lesson or an update in 750 characters..."></textarea>
+            <div class="cb-chip-row">
+              <button type="button" class="cb-tag-chip" id="cbInsertHashtagBtn"># Hashtag</button>
+              <button type="button" class="cb-tag-chip" id="cbInsertMentionBtn">@ Mention</button>
+            </div>
+            <div class="terms" id="cbTerms" hidden></div>
+            <div class="cb-meter-row">
+              <div class="char-meter"><div class="char-meter-fill" id="cbSummaryMeterFill"></div></div>
+              <span class="cb-meter-num" id="cbSCount">0 / 750</span>
+            </div>
+            <div class="cb-trim-notice" id="cbTrimNotice" hidden></div>
+          </div>
+
+          <!-- Location -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Location</b> <span class="muted">optional</span></div>
+            <div class="cb-location-box">
+              <span class="cb-loc-ico">📍</span>
+              <input class="cb-loc-input" id="cbLocation" maxlength="100" placeholder="Add location — e.g. Harvard University">
+              <span class="cb-loc-arrow">›</span>
+            </div>
+          </div>
+
+          <ul class="checks" id="cbWarnings"></ul>
+          <div class="facts" id="cbFacts" hidden></div>
+          <details class="how" id="cbDetailsWrap" hidden><summary>AI details</summary><dl class="kv" id="cbDetails"></dl></details>
+
+          <div class="cb-post-bar">
+            <button type="button" class="btn btn-outline cb-regen-btn" id="cbRegenBtn" hidden>↻ Regenerate</button>
+            <button type="button" class="cb-post-btn" id="cbPostBiteBtn" disabled>⚡ Post Bite</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== Full-Screen Bite Preview Modal (Image 4) ===================== -->
+      <div class="backdrop cb-preview-backdrop" id="cbPreviewModal" hidden>
+        <div class="cb-preview-screen" id="cbPreviewScreen"></div>
+      </div>
+
+      <div class="feed" id="feed"></div>
+    </div>
+
+    <!-- ===================== 2. ADMIN PORTAL VIEW ===================== -->
+    <div id="adminView" hidden>
+      <!-- Admin Header -->
+      <div class="admin-header">
+        <div class="admin-header-main">
+          <button class="btn btn-outline sm admin-back-btn" id="adminBackBtn" title="Return to Feed">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+            Back to Feed
+          </button>
+          <div class="admin-title-wrap">
+            <h2>🛡️ BONC Bite Admin Dashboard</h2>
+            <p class="admin-subtitle">Review Bite creation logs, inspect and delete bites, and configure character limits &amp; platform settings.</p>
+          </div>
+        </div>
+        <div class="admin-status-pill" id="adminSvcBadge"><span class="dot"></span> Service Live</div>
+      </div>
+
+      <!-- Quick Metrics Bar -->
+      <div class="admin-metrics-grid">
+        <div class="metric-card">
+          <div class="metric-ico blue">⚡</div>
+          <div class="metric-info">
+            <span class="metric-label">Active Bites</span>
+            <b class="metric-val" id="metricActiveBites">0</b>
+          </div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-ico purple">📋</div>
+          <div class="metric-info">
+            <span class="metric-label">Total Logs</span>
+            <b class="metric-val" id="metricTotalLogs">0</b>
+          </div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-ico amber">📏</div>
+          <div class="metric-info">
+            <span class="metric-label">Summary Limit</span>
+            <b class="metric-val" id="metricMaxChars">750 chars</b>
+          </div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-ico green">🤖</div>
+          <div class="metric-info">
+            <span class="metric-label">AI Engine</span>
+            <b class="metric-val" id="metricModelName">BONC B&amp;G AI</b>
+          </div>
+        </div>
+      </div>
+
+      <!-- Admin Tabs (Segmented Control) -->
+      <div class="admin-tabs-nav">
+        <button class="admin-tab-btn active" id="btnAdminLogs">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+          Bite Creation Logs &amp; Management
+          <span class="tab-count-badge" id="logsCountBadge">0</span>
+        </button>
+        <button class="admin-tab-btn" id="btnAdminSettings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Bite Settings &amp; Limits
+        </button>
+      </div>
+
+      <!-- Feature 1: Logs & Management Panel -->
+      <section class="admin-panel" id="panelAdminLogs">
+        <div class="admin-toolbar">
+          <div class="search-input-wrap">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" id="logSearchInput" placeholder="Search by headline, author, or keyword…">
+          </div>
+          <div class="toolbar-filters">
+            <select class="select sm" id="logStatusFilter">
+              <option value="all">All Statuses</option>
+              <option value="published">Live on BONC</option>
+              <option value="deleted">Deleted (Admin)</option>
+            </select>
+            <select class="select sm" id="logSourceFilter">
+              <option value="all">All Sources</option>
+              <option value="article">From Article</option>
+              <option value="post">From Quick Post</option>
+            </select>
+            <button class="btn btn-outline sm" id="exportLogsBtn" title="Download JSON audit logs">📥 Export</button>
+            <button class="btn btn-outline sm" id="refreshLogsBtn" title="Refresh logs">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="logs-container" id="logsList"></div>
+      </section>
+
+      <!-- Feature 2: Bite Settings Panel -->
+      <section class="admin-panel" id="panelAdminSettings" hidden>
+        <div class="settings-form-layout">
+          
+          <!-- Card 1: Character Limits -->
+          <div class="card settings-card">
+            <div class="card-head">
+              <h3>📏 Character Limits Configuration</h3>
+              <p class="muted small">Set character constraints for BONC Bites. Visible characters inside words are counted; spaces are free.</p>
+            </div>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgMaxChars">Summary Hard Limit (Max Characters)</label>
+                  <small class="muted">The maximum ceiling for Bite summaries. Content exceeding this is cut or refused.</small>
+                </div>
+                <div class="setting-input-col">
+                  <div class="slider-val-wrap">
+                    <input type="range" id="rangeMaxChars" min="200" max="1500" step="25" value="750">
+                    <input class="input sm num-input" type="number" id="cfgMaxChars" min="100" max="3000" value="750">
+                    <span class="unit">chars</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgTargetChars">Summary Target Length</label>
+                  <small class="muted">The ideal length requested from the AI during generation (safety buffer is the gap to Max).</small>
+                </div>
+                <div class="setting-input-col">
+                  <div class="slider-val-wrap">
+                    <input type="range" id="rangeTargetChars" min="150" max="1400" step="25" value="650">
+                    <input class="input sm num-input" type="number" id="cfgTargetChars" min="80" max="2500" value="650">
+                    <span class="unit">chars</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgHeadlineChars">Headline Max Characters</label>
+                  <small class="muted">Maximum character length for the short Bite headline shown on cards.</small>
+                </div>
+                <div class="setting-input-col">
+                  <div class="slider-val-wrap">
+                    <input type="range" id="rangeHeadlineChars" min="30" max="180" step="5" value="80">
+                    <input class="input sm num-input" type="number" id="cfgHeadlineChars" min="20" max="250" value="80">
+                    <span class="unit">chars</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Visual Character Boundary Indicator -->
+              <div class="char-limit-visual-box">
+                <div class="char-limit-visual-head">
+                  <span class="small font-medium">Visual Boundary Allocation</span>
+                  <span class="small muted" id="charBufferText">Target: 650 chars · Safety Buffer: 100 chars · Max Limit: 750 chars</span>
+                </div>
+                <div class="char-limit-bar">
+                  <div class="char-limit-target" id="visualTargetBar" style="width: 65%;">Target (AI Goal)</div>
+                  <div class="char-limit-buffer" id="visualBufferBar" style="width: 10%;">Buffer</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 2: Editorial & Reading Experience -->
+          <div class="card settings-card">
+            <div class="card-head">
+              <h3>⚡ Reading &amp; Display Settings</h3>
+              <p class="muted small">Tune read-time calculation, story display pacing, and emoji density.</p>
+            </div>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgWpm">Reading Speed (Words Per Minute)</label>
+                  <small class="muted">Used to compute the read-time badge and story progress duration.</small>
+                </div>
+                <div class="setting-input-col">
+                  <input class="input sm num-input" type="number" id="cfgWpm" min="100" max="400" step="10" value="200">
+                  <span class="unit">wpm</span>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgMinReadTime">Minimum Story Display Time</label>
+                  <small class="muted">Floor duration in seconds before a story card can auto-advance.</small>
+                </div>
+                <div class="setting-input-col">
+                  <input class="input sm num-input" type="number" id="cfgMinReadTime" min="3" max="20" step="1" value="5">
+                  <span class="unit">sec</span>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgMaxEmoji">Max Emojis Allowed</label>
+                  <small class="muted">Maximum emoji allowed in headline and summary to keep business tone professional.</small>
+                </div>
+                <div class="setting-input-col">
+                  <input class="input sm num-input" type="number" id="cfgMaxEmoji" min="0" max="5" step="1" value="1">
+                  <span class="unit">emoji</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 3: Platform Feature Toggles -->
+          <div class="card settings-card">
+            <div class="card-head">
+              <h3>🎛️ Platform Feature Toggles</h3>
+              <p class="muted small">Enable or disable specific bite features across the platform.</p>
+            </div>
+            <div class="card-body">
+              <div class="toggle-row">
+                <div>
+                  <b>Enable AI Bite Summarizer</b>
+                  <p class="muted small">Allow authors to generate 30s Bites from articles via AI model.</p>
+                </div>
+                <label class="switch"><input type="checkbox" id="toggleAi" checked><span class="slider"></span></label>
+              </div>
+
+              <div class="toggle-row">
+                <div>
+                  <b>Auto-Offer Bite Prompt after Publishing</b>
+                  <p class="muted small">Show the "⚡ Turn into BONC Bite" prompt immediately after an article is live.</p>
+                </div>
+                <label class="switch"><input type="checkbox" id="toggleAutoOffer" checked><span class="slider"></span></label>
+              </div>
+
+              <div class="toggle-row">
+                <div>
+                  <b>Audio Narration (Text-to-Speech) in Story Viewer</b>
+                  <p class="muted small">Show the 🔊 Listen button on the full story card to read aloud.</p>
+                </div>
+                <label class="switch"><input type="checkbox" id="toggleTts" checked><span class="slider"></span></label>
+              </div>
+
+              <div class="toggle-row">
+                <div>
+                  <b>Allow Quick BONC Bites</b>
+                  <p class="muted small">Enable turning short posts and updates into Bite cards.</p>
+                </div>
+                <label class="switch"><input type="checkbox" id="toggleQuickBites" checked><span class="slider"></span></label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 4 (Collapsible): Advanced AI & Queue Controls -->
+          <details class="card settings-card advanced-details">
+            <summary class="advanced-summary">
+              <div>
+                <b>⚙️ Advanced Engine &amp; Queue Settings</b>
+                <span class="muted small">LLM inference temperature, queue threshold, sentence cut ratio, and live testing sandbox</span>
+              </div>
+              <span class="advanced-chevron">▾</span>
+            </summary>
+            <div class="card-body advanced-body">
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgQueueMax">Max Queue Waiting Capacity</label>
+                  <small class="muted">Jobs waiting in line before the service responds with 503 queue_full.</small>
+                </div>
+                <div class="setting-input-col">
+                  <input class="input sm num-input" type="number" id="cfgQueueMax" min="5" max="100" step="5" value="20">
+                  <span class="unit">jobs</span>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgTemp">Model Temperature</label>
+                  <small class="muted">Controls creativity (0.1 = deterministic, 0.7 = creative).</small>
+                </div>
+                <div class="setting-input-col">
+                  <input class="input sm num-input" type="number" id="cfgTemp" min="0.0" max="1.0" step="0.05" value="0.3">
+                  <span class="unit">temp</span>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-label-col">
+                  <label for="cfgSentenceRatio">Sentence Cut Ratio</label>
+                  <small class="muted">Sentence cut must keep at least this share of max chars before word fallback.</small>
+                </div>
+                <div class="setting-input-col">
+                  <input class="input sm num-input" type="number" id="cfgSentenceRatio" min="0.2" max="0.9" step="0.05" value="0.5">
+                  <span class="unit">ratio</span>
+                </div>
+              </div>
+
+              <!-- Live Rule Sandbox -->
+              <div class="sandbox-sub-box">
+                <b>🧪 Live Rule Sandbox (Test /v1/bite/measure)</b>
+                <p class="muted small">Test the active limits against sample text using the real server measurement API.</p>
+                <div class="field" style="margin-top:10px">
+                  <label for="sbHeadline">Test Headline</label>
+                  <input class="input sm" id="sbHeadline" value="⚡ Packaging innovation in 2026">
+                </div>
+                <div class="field">
+                  <label for="sbSummary">Test Summary</label>
+                  <textarea class="input sm" id="sbSummary" rows="2">We cut export paperwork from 9 days to 2 by switching to shared electronic filing and applying for phytosanitary inspection the day orders are confirmed.</textarea>
+                </div>
+                <button class="btn btn-outline xs" id="btnRunSandbox">Run /v1/bite/measure</button>
+                <div class="sandbox-output" id="sbOutput">Click "Run" to test length compliance against current limits.</div>
+              </div>
+            </div>
+          </details>
+
+          <!-- Save / Reset Actions Bar -->
+          <div class="settings-actions-bar">
+            <button class="btn btn-outline" id="btnResetSettings">↺ Reset to Defaults</button>
+            <button class="btn btn-primary btn-bonc-it" id="btnSaveSettings">Save Settings</button>
+          </div>
+
+        </div>
+      </section>
+
+    </div>
+
+  </main>
+
+  <!-- ===================== RIGHT SIDEBAR ===================== -->
+  <aside class="side">
+    <section class="card side-card demo-card">
+      <div class="side-head">
+        <h3>Demo &amp; Admin Controls</h3>
+        <span class="tag sm">v1.2</span>
+      </div>
+      <p class="muted small">Real summarizer &amp; length check. Members and posts live in browser; simulated moderation.</p>
+      <div class="svc" id="svc">checking the Bite service…</div>
+      
+      <div class="demo-admin-shortcut">
+        <button class="btn btn-primary xs wide" id="sideAdminBtn">🛡️ Open Admin Portal</button>
+      </div>
+
+      <!-- Login as Feature (Localhost) -->
+      <div class="login-as-box" style="margin-top:12px">
+        <label class="lbl" for="loginUserSelect"><b>🔐 Login as</b> <small class="muted">(Localhost user)</small></label>
+        <select class="select sm" id="loginUserSelect">
+          <option value="u-rudra">👤 Rudra Pratap Singh (Packaging Director)</option>
+          <option value="u-asha">👤 Asha Rao (Founder, GreenPack)</option>
+          <option value="u-neha">👤 Neha Kapoor (CEO, AgroLink Exports)</option>
+          <option value="u-rajesh">👤 Rajesh Sharma (Director, Apex Logistics)</option>
+          <option value="u-vikram">👤 Vikram Patel (Procurement Head)</option>
+          <option value="custom">➕ Custom User Account…</option>
+        </select>
+        
+        <div id="customUserForm" style="display:none;margin-top:8px">
+          <input class="input sm" id="asName" placeholder="Enter Full Name" value="Rudra Pratap Singh" style="margin-bottom:6px">
+          <input class="input sm" id="asRole" placeholder="Enter Title / Role" value="Packaging Innovator &amp; Business Director" style="margin-bottom:6px">
+          <button class="btn btn-primary xs wide" id="btnCustomLogin">Login as this user</button>
+        </div>
+      </div>
+
+      <label class="lbl" for="token" style="margin-top:12px">Service token <span class="muted">(if SERVICE_TOKEN is set)</span></label>
+      <input class="input sm" id="token" type="password" autocomplete="off" placeholder="optional">
+      <div class="demo-actions">
+        <a class="btn btn-outline xs" href="/demo" target="_blank" rel="noopener">Developer console</a>
+        <button class="btn btn-outline xs" id="resetDemo">Reset demo</button>
+      </div>
+    </section>
+
+    <section class="card side-card">
+      <div class="side-head"><h3>Business Events &amp; Expos</h3><a href="#">View All ›</a></div>
+      <div class="event"><span class="event-ico">📅</span><div><b>PackExpo Mumbai 2026</b><small>Dec 12 - 14, 2026</small></div></div>
+      <button class="btn btn-outline wide">View Details</button>
+    </section>
+
+    <section class="card side-card">
+      <div class="side-head"><h3>Community</h3><a href="#">View All ›</a></div>
+      <div class="groups">
+        <div class="group"><span class="pub">PUBLIC</span><b>Packaging Innovators</b></div>
+        <div class="group"><span class="pub">PUBLIC</span><b>MSME Exporters India</b></div>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<!-- ===================== write article modal ===================== -->
+<div class="backdrop" id="articleModal" hidden>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="articleTitle">
+    <div class="modal-head">
+      <div class="modal-head-title">
+        <h2 id="articleTitle">Let's write a <span class="logo-inline sm"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></span> Article</h2>
+      </div>
+      <button class="icon-btn" data-close aria-label="Close" title="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <!-- Title * -->
+      <div class="field">
+        <label for="aTitle">Title <span class="req">*</span></label>
+        <input class="input" id="aTitle" maxlength="200" placeholder="Enter article title">
+      </div>
+
+      <!-- Body * -->
+      <div class="field">
+        <label id="aBodyLabel">Body <span class="req">*</span></label>
+        <div class="editor">
+          <div class="toolbar" role="toolbar" aria-label="Formatting">
+            <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+            <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+            <button type="button" data-cmd="underline" title="Underline"><u>U</u></button>
+            <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+            <span class="sep"></span>
+            <button type="button" data-block="h2" title="Heading 2">H₂</button>
+            <button type="button" data-block="h3" title="Heading 3">H₃</button>
+            <span class="sep"></span>
+            <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1.5" fill="currentColor"/><circle cx="4" cy="12" r="1.5" fill="currentColor"/><circle cx="4" cy="18" r="1.5" fill="currentColor"/></svg>
+            </button>
+            <button type="button" data-cmd="insertOrderedList" title="Numbered list">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M4 7V4h1.5M4 11h2.5L4 14h3M4 17h2a1 1 0 0 1 1 1v0a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1"/></svg>
+            </button>
+            <button type="button" id="aBtnLink" title="Insert link">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </button>
+            <span class="sep"></span>
+            <button type="button" data-cmd="undo" title="Undo">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+            </button>
+            <button type="button" data-cmd="redo" title="Redo">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
+            </button>
+          </div>
+          <div class="editor-area" id="aBody" contenteditable="true" role="textbox" aria-multiline="true"
+               aria-labelledby="aBodyLabel" data-placeholder=""></div>
+        </div>
+        <div class="counter" id="aCounter">0 / 20000</div>
+      </div>
+
+      <!-- Article Type & Visibility -->
+      <div class="field two">
+        <div>
+          <label for="aType" class="label-info-wrap">
+            Article Type
+            <span class="info-bubble" title="Choose the classification for your article">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            </span>
+          </label>
+          <select class="select" id="aType">
+            <option value="Case Study">Case Study</option>
+            <option value="Company Update">Company Update</option>
+            <option value="Industry Insight">Industry Insight</option>
+            <option value="Market Study">Market Study</option>
+            <option value="Product Launch">Product Launch</option>
+            <option value="White Paper">White Paper</option>
+          </select>
+        </div>
+        <div>
+          <label for="aVis">Visibility</label>
+          <select class="select" id="aVis">
+            <option value="Public">Public</option>
+            <option value="Connections Only">Connections Only</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Hashtags -->
+      <div class="field">
+        <label for="aTags">Hashtags</label>
+        <input class="input" id="aTags" placeholder="comma,separated,#tags">
+      </div>
+
+      <!-- Publishing as -->
+      <div class="author-pub-row">
+        <span>Publishing as <b id="aAuthorName">Rudra Pratap Singh</b></span>
+        <button type="button" class="btn-text-link" id="aChangeAuthor">Change</button>
+      </div>
+
+      <!-- Article media -->
+      <div class="field">
+        <label>Article media</label>
+        <div class="media-dropzone" id="aMediaDropzone" tabindex="0">
+          <input type="file" id="aMediaFile" accept="image/*,video/*,application/pdf" hidden>
+          <div class="dropzone-content" id="dropzoneEmpty">
+            <svg class="dropzone-ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+              <line x1="12" y1="9" x2="12" y2="15"/>
+              <line x1="9" y1="12" x2="15" y2="12"/>
+            </svg>
+            <span>Upload image, video, or PDF (or paste / drop here)</span>
+          </div>
+          <div class="dropzone-preview" id="dropzonePreview" hidden>
+            <img id="mediaPreviewImg" src="" alt="Media preview">
+            <div class="media-preview-info">
+              <span id="mediaPreviewName"></span>
+              <button type="button" class="btn-clear-media" id="mediaClearBtn" title="Remove media">✕ Remove</button>
+            </div>
+          </div>
+        </div>
+        <div class="media-url-row">
+          <input type="text" class="input sm" id="aMediaUrlInput" placeholder="Or paste image / media URL (https://...)">
+          <button type="button" class="btn btn-outline xs" id="aMediaApplyUrl">Apply URL</button>
+        </div>
+        <div class="media-presets-row">
+          <span class="muted small">Quick presets:</span>
+          <button type="button" class="preset-pill" data-preset="cloud">🌐 Cloud & Tech</button>
+          <button type="button" class="preset-pill" data-preset="packaging">📦 Packaging</button>
+          <button type="button" class="preset-pill" data-preset="coldchain">❄️ Cold Chain</button>
+          <button type="button" class="preset-pill" data-preset="plant">🏭 Manufacturing</button>
+          <button type="button" class="preset-pill" data-preset="textiles">🧵 Textiles</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" data-close>Cancel</button>
+      <button class="btn btn-outline" id="aDraft">Save as Draft</button>
+      <button class="btn btn-primary btn-bonc-it" id="aPublish">
+        <span class="bonc-it-word"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></span> <i>it</i>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== published modal (entry point 1) ===================== -->
+<div class="backdrop" id="publishedModal" hidden>
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="pubTitle">
+    <div class="modal-body center">
+      <div class="ok-ring">✓</div>
+      <h2 id="pubTitle">Your article is live</h2>
+      <p class="muted" id="pubText">It passed moderation and is published on BONC Network.</p>
+      <div class="bite-offer">
+        <div class="bite-offer-ico">⚡</div>
+        <div>
+          <b>Turn it into a BONC Bite</b>
+          <p>We'll write a 30-second summary that links back to your article. You review and edit it before anything is published.</p>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" data-close>Not now</button>
+      <button class="btn btn-primary" id="pubBite">⚡ Publish as BONC Bite</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== Bite preview / editor modal ===================== -->
+<div class="backdrop" id="biteModal" hidden>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="biteModalTitle">
+    <div class="modal-head">
+      <h2 id="biteModalTitle">⚡ Publish as BONC Bite</h2>
+      <button class="icon-btn" id="biteClose" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="modal-body bite-layout">
+      <div class="bite-preview-col">
+        <div class="phone" id="previewPhone"></div>
+      </div>
+      <div class="bite-edit-col">
+        <div class="format-pick-label">Format</div>
+        <div class="format-pick" id="formatPick" role="radiogroup" aria-label="Bite format"></div>
+        <label class="adv-toggle" for="bAdvanced">
+          <input type="checkbox" id="bAdvanced" role="switch">
+          <span class="sw" aria-hidden="true"></span>
+          <span class="txt"><b>Advanced Bite</b><small id="bAdvHint">More facts and exact figures from your article, for when the plain Bite is too general.</small></span>
+        </label>
+        <div class="progress" id="progress"></div>
+        <div class="banner" id="biteStatus"></div>
+        <div id="biteEditor" hidden>
+          <div class="field">
+            <label for="bHeadline">Headline <span class="counter inline" id="bHCount"></span></label>
+            <input class="input" id="bHeadline" placeholder="Punchy 30-second headline">
+          </div>
+          <div class="field">
+            <label for="bSummary">Summary <span class="counter inline" id="bSCount"></span></label>
+            <textarea class="input" id="bSummary" rows="8" placeholder="Key takeaways and summary"></textarea>
+            
+            <!-- Character progress meter -->
+            <div class="char-meter" title="Summary length progress">
+              <div class="char-meter-fill" id="summaryMeterFill"></div>
+            </div>
+            
+            <p class="hint">Characters are what you see inside the words. Spaces are not counted, and a Hindi conjunct such as क्ष is one character. Start a line with <b>•</b> to make it a bullet point (the • counts as one character).</p>
+          </div>
+          <div class="field">
+            <label for="bHashtags">Hashtags <span class="counter inline" id="bTCount"></span></label>
+            <input class="input" id="bHashtags" placeholder="#CompostablePackaging #Pune #Manufacturing" autocomplete="off" spellcheck="false">
+            <div class="terms" id="bTerms" hidden></div>
+            <p class="hint">Up to 5, separated by spaces. Hashtags are shown under the Bite and don't count towards the 750 characters.</p>
+          </div>
+          <ul class="checks" id="bWarnings"></ul>
+          <div class="facts" id="bFacts" hidden></div>
+          <details class="how"><summary>How this draft was made</summary><dl class="kv" id="bDetails"></dl></details>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="foot-note" id="footNote"></span>
+      <button class="btn btn-outline" id="bCancel">Cancel</button>
+      <button class="btn btn-outline" id="bRegenerate" hidden>↻ Regenerate</button>
+      <button class="btn btn-primary" id="bPublish" disabled>Publish Bite</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== Admin Bite Inspector Modal ===================== -->
+<div class="backdrop" id="adminBiteModal" hidden>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="adminBiteTitle">
+    <div class="modal-head">
+      <h2 id="adminBiteTitle">🛡️ Admin Bite Inspector</h2>
+      <button class="icon-btn" id="adminBiteClose" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="modal-body bite-layout">
+      <div class="bite-preview-col">
+        <div class="phone" id="adminBitePhone"></div>
+      </div>
+      <div class="bite-edit-col">
+        <div class="admin-detail-box">
+          <h3>Bite Telemetry &amp; Log Record</h3>
+          <div id="adminBiteMeta"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" id="adminBiteCloseBtn">Close</button>
+      <button class="btn btn-danger" id="adminBiteDeleteBtn">🗑️ Delete Bite</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== Login as modal (Localhost switcher) ===================== -->
+<div class="backdrop" id="userSwitchModal" hidden>
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="userSwitchTitle">
+    <div class="modal-head">
+      <h2 id="userSwitchTitle">🔐 Login as (Localhost)</h2>
+      <button class="icon-btn" data-close aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p class="muted small" style="margin-bottom:14px">Switch your active session to test real multi-user likes, views, and article authoring on localhost.</p>
+      <div class="user-profiles-list" id="userProfilesList"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" data-close>Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== confirm (edit / delete rules) ===================== -->
+<div class="backdrop" id="confirmModal" hidden>
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-body">
+      <h2 id="confirmTitle"></h2>
+      <p class="muted" id="confirmText"></p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" id="confirmNo"></button>
+      <button class="btn btn-primary" id="confirmYes"></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== story viewer (readers) ===================== -->
+<div class="viewer" id="viewer" hidden>
+  <button class="viewer-nav prev" id="vPrev" aria-label="Previous Bite">‹</button>
+  <div class="viewer-center">
+    <div class="phone story" id="storyPhone"></div>
+    <div class="viewer-hints">
+      <span>[←/→ Navigate]</span>
+      <span>[Space Pause]</span>
+      <span>[Esc Close]</span>
+    </div>
+  </div>
+  <button class="viewer-nav next" id="vNext" aria-label="Next Bite">›</button>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="/demo/bite-length.js"></script>
+<script src="/bonc/bonc.js?v=2.6"></script>
+</body>
+</html>
