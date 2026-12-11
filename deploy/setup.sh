@@ -102,7 +102,13 @@ fi
 grep -q '"status": *"ready"' <<<"$ready" || die "The API is up but the model is not ready: $ready"
 
 say "Loading the model into memory (the first Bite would otherwise pay for it)"
-"${COMPOSE[@]}" exec -T ollama ollama run "$BITE_MODEL" "Say OK." >/dev/null && echo "Loaded."
+# </dev/null: without a terminal, `ollama run` also reads its stdin as part of the prompt and
+# would wait for input forever. --think=false: a quick answer, as the API asks for (no thinking).
+if "${COMPOSE[@]}" exec -T ollama ollama run --think=false "$BITE_MODEL" "Say OK." </dev/null >/dev/null; then
+  echo "Loaded."
+else
+  warn "Could not warm the model up; the first Bite will load it instead."
+fi
 
 sites_for_domain() {
   grep -lsE "(^|[[:space:];{])server_name[^;]*[[:space:]]${DOMAIN//./[.]}([[:space:]]|;)" \
