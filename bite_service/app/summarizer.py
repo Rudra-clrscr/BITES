@@ -15,6 +15,11 @@
     7. Flag what the author should check before publishing (numbers that are not in the
        article, a different script from the one asked for, a cut).
 
+THE HEADLINE: an article that has a Title gets that title as its Bite's headline, as the
+author wrote it (cut at a word, with a `headline_cut` warning, only if it is over
+limits.headline_max_chars). The model is not asked for a headline then - it is left out of the
+schema and the prompt. Without a title, the model writes the headline.
+
 LANGUAGE (app/language.py): a Bite is always in its article's own language, any language - it
 is a summary, never a translation. A Bite that comes back in a different SCRIPT from its
 article (a Tamil article's Bite in English letters) is asked for once more in the article's
@@ -30,6 +35,7 @@ publishes; nothing here publishes anything.
 """
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import asdict, dataclass, field, replace
 from typing import Callable
@@ -43,19 +49,26 @@ from app.hashtags import from_text as hashtags_in_text
 from app.hashtags import KEY_TERM_HASHTAGS, MAX_HASHTAGS
 from app.hashtags import normalize as normalize_hashtags
 from app.hashtags import relevant as hashtag_relevant
-from app.language import describe, detect, wrong_language
+from app.language import LANGUAGES, Detected, Language, describe, detect, resolve, wrong_language
 from app.llm import Completion, LlmClient, LlmError
 from app.output import (OutputError, StreamReader, clean, parse, parse_json_object, partial_fields,
                         string_list)
 from app.prepare import prepare
 from app.textlen import (COUNT_RULE, SENTENCE_END, Cut, keep_first_emoji, length,
-                         read_time_sec, script_of, truncate)
+                         read_time_sec, script_of, truncate, written_in)
 
 OnEvent = Callable[[str, dict], None]
 
 # Spaces are not counted, so an English word plus its punctuation is about 6 characters. Only
 # used to tell the model the length in words too, which it judges far better than characters.
 CHARS_PER_WORD = 6
+
+# The headline key as every "Return JSON" line of the prompt file writes it. Taken out of the
+# prompt when the author wrote the title (Summarizer.format_prompt).
+HEADLINE_KEY = '"headline": "...", '
+# A Bite left with fewer hashtags than this (the model translated the others, so they are not
+# in the article) gets more from its key terms, which are.
+MIN_HASHTAGS = 3
 
 
 class SummaryFailed(Exception):
@@ -106,9 +119,18 @@ class BiteResult:
     # Advanced Bite only: the article's facts the model found, checked against the article,
     # each {"Text": "...", "Used": true|false} - whether the Bite carries it. See app/facts.py.
     Facts: list[dict] = field(default_factory=list)
-    # The Bite's language - its article's - as a code from app/language.LANGUAGES, when it
-    # could be told (None: another language, or too little text).
+    # The Bite's language - its article's - as a code ("hi", "hi-Latn", "ta"; "fr" for a language
+    # outside app/language.LANGUAGES) and a name in English for display ("Hindi"). Detected by the
+    # service and named by the model, see app/language.resolve. None: it could not be told.
     Language: str | None = None
+    LanguageName: str | None = None
+    # Where the headline came from: "author" (the article's Title, used as it is - the model is
+    # not asked for one), "model", or "text" (no title and no model: the start of the text).
+    HeadlineSource: str = "model"
+    # Hashtags to offer the author besides Hashtags, in more than one language: the key terms
+    # as hashtags in the Bite's own language, then translated into settings suggest.languages
+    # (English and Hindi). Each {"Hashtag": "#AutonomousAgents", "Language": "en"}.
+    SuggestedHashtags: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -149,15 +171,20 @@ class Summarizer:
     def system_prompt(self) -> str:
         return self.prompts.system.format(**self._placeholders())
 
-    def format_prompt(self, fmt: Format, advanced: bool = False, include: list[str] | None = None) -> str:
+    def format_prompt(self, fmt: Format, advanced: bool = False, include: list[str] | None = None,
+                      headline: bool = True) -> str:
         """The instruction that follows the article. It goes AFTER the article so system +
-        article stay a shared, cached prefix across formats (see the prompt file)."""
+        article stay a shared, cached prefix across formats (see the prompt file).
+        `headline=False`: the author wrote the title, so the JSON asked for has no headline."""
         text = self.prompts.formats[fmt.id].format(**self._placeholders())
         if advanced:
             text += "\n\n" + self.prompts.advanced.format(**self._placeholders())
         if include:
             text += "\n\n" + self.prompts.include_facts.format(
                 facts="".join(f"- {f}\n" for f in include), **self._placeholders())
+        if not headline:
+            text = text.replace(HEADLINE_KEY, "")
+            text += "\n\n" + self.prompts.own_headline.format(**self._placeholders())
         return text
 
     def _fact_score(self, tags: dict, headline: str, summary: str, source: str, include=()):
@@ -221,7 +248,8 @@ class Summarizer:
                 model: str | None, prompt_version: str | None,
                 fmt: str = DEFAULT_FORMAT, hashtags: list[str] | None = None,
                 key_terms: list[str] | None = None, advanced: bool = False,
-                facts: list[dict] | None = None, language: str | None = None) -> BiteResult:
+                facts: list[dict] | None = None, language: Detected | None = None,
+                headline_source: str = "model", suggested: list[dict] | None = None) -> BiteResult:
         lim, rt = self.settings.limits, self.settings.read_time
         timing = {}
         if completions:
@@ -241,7 +269,9 @@ class Summarizer:
             Warnings=warnings, Model=self.settings.llm.name if model else None,
             PromptVersion=prompt_version, Timing=timing,
             Format=fmt, Hashtags=list(hashtags or []), KeyTerms=list(key_terms or []),
-            Advanced=advanced, Facts=list(facts or []), Language=language,
+            Advanced=advanced, Facts=list(facts or []),
+            Language=language.code if language else None, LanguageName=language.name if language else None,
+            HeadlineSource=headline_source, SuggestedHashtags=list(suggested or []),
         )
 
     def _salvage(self, completion: Completion, fmt: Format):
@@ -255,10 +285,13 @@ class Summarizer:
         _finish_sentence)."""
         fields = partial_fields(completion.text)
         lim = self.settings.limits
-        tags: dict = {"facts": string_list(fields.get("facts"))}
+        tags: dict = {"facts": string_list(fields.get("facts")),
+                      "language": fields.get("language") if isinstance(fields.get("language"), str) else ""}
         if "key_terms" in fields or "hashtags" in fields:
             terms, hashtags = string_list(fields.get("key_terms")), string_list(fields.get("hashtags"))
-            if "hashtags" in fields:
+            if "language" in fields:
+                pass                      # cut in the language, last: both lists are whole
+            elif "hashtags" in fields:
                 hashtags = hashtags[:-1]
             else:
                 terms = terms[:-1]
@@ -279,6 +312,40 @@ class Summarizer:
         headline = clean(headline if isinstance(headline, str) else "", max_emoji=lim.max_emoji)
         return headline, summary, tags, state
 
+    def _into_own_language(self, own, script: str, headline: str, summary: str, tags: dict,
+                           ask_headline: bool, emit, cancel, completions: list):
+        """(headline, summary, hashtags) translated into the article's language when the model still
+        wrote them in another one after its retry, else None. The Bite is always in its
+        article's language: the author never asked for this one, so it is not handed back in
+        it (a Hindi article on "Agentic AI" summarized in English, seen live). Only the
+        headline is translated when only the headline is wrong. Off with
+        retries.translate_fallback: 0, and for a language outside LANGUAGES."""
+        from app.translate import TranslateRequest, translate
+
+        if not self.settings.retries.translate_fallback or own is None or own.code not in LANGUAGES:
+            return None
+        wrong_summary = wrong_language(own, script, summary) is not None
+        wrong_headline = ask_headline and wrong_language(own, script, headline) is not None
+        if not (wrong_summary or wrong_headline):
+            return None
+        # Only the headline: it goes as a one-line Bite of its own, so the summary is kept.
+        text = summary if wrong_summary else headline
+        from_lang = detect(text)
+        hashtags = tuple(normalize_hashtags(string_list(tags.get("hashtags")))) if wrong_summary else ()
+        try:
+            emit("reset", {"Attempt": len(completions) + 1, "Reason": "translating"})
+            done = translate(self, TranslateRequest(
+                headline=headline, summary=text, target=own.code, hashtags=hashtags,
+                source=from_lang.code if from_lang and from_lang.code != own.code else "en"),
+                on_event=(lambda kind, data: emit(kind, data)) if wrong_summary else None, cancel=cancel)
+        except SummaryFailed:
+            return None
+        if not wrong_summary:
+            emit("headline", {"Delta": done.Headline or done.Summary})
+            emit("summary", {"Delta": summary})
+            return done.Headline or self._cut(done.Summary, self.settings.limits.headline_max_chars).text, summary, []
+        return done.Headline, done.Summary, list(done.Hashtags)
+
     def _tags(self, tags: dict, source: str) -> tuple[list[str], list[str]]:
         """(hashtags, key terms) from what the model wrote, cleaned, and only what is about this
         article. Hashtags the author wrote in the article come first."""
@@ -291,12 +358,79 @@ class Summarizer:
                 terms.append(term)
         offered = hashtags_in_text(source) + string_list(tags.get("hashtags"))
         hashtags = [t for t in normalize_hashtags(offered, limit=99) if hashtag_relevant(t, source)]
-        if not hashtags:
-            # The model translated or transliterated every hashtag (#DargilingChai for a Bengali
-            # article, seen with qwen3.5:2b), so none is in the article and all were dropped.
-            # The key terms are checked to be in the article: make the hashtags from them.
-            hashtags = normalize_hashtags(terms, limit=KEY_TERM_HASHTAGS)
+        seen_tags = {t.casefold() for t in hashtags}
+        for t in normalize_hashtags(string_list(tags.get("translated_hashtags")), limit=99):
+            if t.casefold() not in seen_tags:
+                seen_tags.add(t.casefold())
+                hashtags.append(t)
+        if len(hashtags) < MIN_HASHTAGS:
+            # The model translated or transliterated hashtags (#DargilingChai for a Bengali
+            # article, #Spices for a Hindi one, seen with qwen3.5:2b), so they are not in the
+            # article and were dropped. The key terms are checked to be in the article, in its
+            # own language and script: make the missing hashtags from them.
+            have = {t.casefold() for t in hashtags}
+            extra = [t for t in normalize_hashtags(terms, limit=99) if t.casefold() not in have]
+            hashtags += extra[:max(0, KEY_TERM_HASHTAGS - len(hashtags))]
         return hashtags[:MAX_HASHTAGS], terms[:MAX_KEY_TERMS]
+
+    def _suggest(self, terms: list[str], own_code: str | None, cancel,
+                 completions: list | None = None) -> list[dict]:
+        """Result.SuggestedHashtags: the key terms as hashtags in the Bite's own language, then
+        translated into each language of settings suggest.languages that is not the Bite's, by
+        one short model call. A key term in Latin letters in a Bite in another script is labelled
+        English, and the Bite's own language is then asked for too. A failed call leaves only the
+        first part: suggestions are extras."""
+        out: list[dict] = []
+        seen: set[str] = set()
+
+        def add(tags: list[str], code: str | None):
+            for tag in tags:
+                if tag.casefold() not in seen:
+                    seen.add(tag.casefold())
+                    out.append({"Hashtag": tag, "Language": code})
+
+        own = LANGUAGES.get(own_code or "")
+        foreign = False     # a key term not in the Bite's script: English terms in a Hindi Bite
+        for term in terms:
+            if own is not None and own.script != "latin" and written_in(term) == "latin":
+                # "Sovereign Compute Infrastructure" in a Hindi Bite is an English tag, not a
+                # Hindi one, and the Hindi tags are still to be asked for.
+                add(normalize_hashtags([term]), "en")
+                # Words, not an abbreviation or a name in capitals (FSSAI, ISO 22000): those
+                # stay as written in every language, so there is nothing to translate.
+                foreign = foreign or any(ch.islower() for ch in term)
+            else:
+                add(normalize_hashtags([term]), own_code)
+        targets = [LANGUAGES[c] for c in self.settings.suggest.languages
+                   if c in LANGUAGES and (c != own_code or foreign)]
+        if not terms or not targets:
+            return out
+        keys = {lang.code: lang.name.casefold().replace(" ", "_") for lang in targets}
+        schema = {"type": "object", "additionalProperties": False, "required": list(keys.values()),
+                  "properties": {k: {"type": "array", "items": {"type": "string"},
+                                     "minItems": len(terms), "maxItems": len(terms)} for k in keys.values()}}
+        names = [lang.prompt_name for lang in targets]
+        prompt = self.prompts.terms_translate.format(
+            terms=json.dumps(terms, ensure_ascii=False),
+            languages=", and into ".join(names),
+            keys=json.dumps({k: ["..."] * len(terms) for k in keys.values()}, ensure_ascii=False),
+            **self._placeholders())
+        try:
+            completion = self.client.complete([{"role": "user", "content": prompt}], schema=schema, cancel=cancel)
+        except LlmError as e:
+            if e.code == "cancelled":
+                raise
+            return out
+        if completions is not None:
+            completions.append(completion)
+        data = parse_json_object(completion.text)
+        for lang in targets:
+            # A term the model left in another script (Hindi asked, Latin given) is not offered
+            # as that language's; a name kept as written is the same tag and is skipped above.
+            words = [w for w in string_list(data.get(keys[lang.code]))
+                     if wrong_language(lang, lang.script, w) != "script"]
+            add(normalize_hashtags(words, limit=99), lang.code)
+        return out
 
     def _tags_only(self, prep, cancel) -> tuple[dict, Completion | None]:
         """Key terms and hashtags for an article used as its own Bite. A failure here is not the
@@ -311,7 +445,8 @@ class Summarizer:
                 raise
             return {}, None
         data = parse_json_object(completion.text)
-        return {"key_terms": data.get("key_terms"), "hashtags": data.get("hashtags")}, completion
+        return {"key_terms": data.get("key_terms"), "hashtags": data.get("hashtags"),
+                "language": data.get("language")}, completion
 
     def _finish_sentence(self, text: str):
         """Drop an unfinished last sentence (at a word with an ellipsis if no sentence end is
@@ -335,13 +470,14 @@ class Summarizer:
         body = " ".join(prep.plain_body.split())
         if self._len(body) > self.settings.limits.max_chars:
             return None
-        own = detect(prep.plain_body)
         headline_src = prep.title or body
         hcut = self._cut(headline_src, self.settings.limits.headline_max_chars)
+        warnings = [{"Code": "headline_cut", "Values": []}] if prep.title and hcut.how != "none" else []
         return self._result(headline=hcut.text, summary=body, source="original", attempts=0,
                             hashtags=hashtags_in_text(prep.plain_body),
-                            cut="none", input_truncated=False, warnings=[], completions=[],
-                            model=None, prompt_version=None, language=own.code if own else None)
+                            cut="none", input_truncated=False, warnings=warnings, completions=[],
+                            model=None, prompt_version=None, language=resolve(None, prep.plain_body),
+                            headline_source="author" if prep.title else "text")
 
     # -- the model path --------------------------------------------------------------------
 
@@ -360,7 +496,11 @@ class Summarizer:
             if completion is None:
                 return short
             hashtags, terms = self._tags(tags, f"{prep.title}\n{prep.plain_body}")
+            lang = resolve(tags.get("language") if isinstance(tags.get("language"), str) else None,
+                           prep.plain_body)
+            suggested = self._suggest(terms, lang.code, cancel)
             return replace(short, Hashtags=hashtags, KeyTerms=terms, Attempts=1,
+                           Language=lang.code, LanguageName=lang.name, SuggestedHashtags=suggested,
                            Model=self.settings.llm.name,
                            PromptVersion=self.prompts.version,
                            Timing={"TtftMs": completion.ttft_ms, "TotalMs": completion.total_ms,
@@ -378,12 +518,15 @@ class Summarizer:
         # The author's facts, only those that really are in the article (same check as the model's).
         include = [f.text for f in check_facts([], source_text, "", asked=article.include_facts)]
         # The Bite is in the article's own language: its script is what the Bite is checked against.
-        expected_script = script_of(prep.plain_body)
+        expected_script = written_in(prep.plain_body)
         own = detect(prep.plain_body)
+        # The author's title is the headline: the model is not asked for one.
+        title = clean(prep.title, max_emoji=lim.max_emoji) if prep.title else ""
+        ask_headline = not title
         messages = [{"role": "system", "content": self.system_prompt()},
                     {"role": "user", "content": f"{prep.prompt_text}\n\n"
-                                                f"{self.format_prompt(fmt, advanced, include)}"}]
-        schema = fmt.schema(advanced=advanced)
+                                                f"{self.format_prompt(fmt, advanced, include, headline=ask_headline)}"}]
+        schema = fmt.schema(advanced=advanced, headline=ask_headline)
         extra = ({"max_tokens": self.settings.llm.max_tokens + self.settings.advanced.extra_output_tokens}
                  if advanced else {})
         completions: list[Completion] = []
@@ -407,11 +550,13 @@ class Summarizer:
         # it is better on that `measure`; else the answer (and the conversation) before it.
         fallback: dict | None = None
         tags: dict = {}       # what the model wrote for "facts", "key_terms" and "hashtags"
-
         while True:
             attempts += 1
             if attempts > 1:
                 emit("reset", {"Attempt": attempts, "Reason": reason})
+            if title:
+                # The author's title, shown in the preview at once (again after a reset).
+                emit("headline", {"Delta": self._cut(title, lim.headline_max_chars).text})
             reader = StreamReader(fmt)
 
             def on_delta(chunk: str, reader=reader):
@@ -427,9 +572,9 @@ class Summarizer:
             stopped_early = dropped_point = False
             answer_text = completion.text
             try:
-                out = parse(completion.text, fmt)
+                out = parse(completion.text, fmt, headline=ask_headline)
                 tags = {"key_terms": out.key_terms or [], "hashtags": out.hashtags or [],
-                        "facts": out.facts or []}
+                        "facts": out.facts or [], "language": out.language}
                 headline = clean(out.headline, max_emoji=lim.max_emoji)
                 summary = self._compose(out.parts, fmt)
                 repeated = fmt.repeated_points(out.parts, lambda piece: clean(piece, max_emoji=lim.max_emoji))
@@ -484,25 +629,23 @@ class Summarizer:
 
             # The wrong language first: every other check would be about a text that is thrown away.
             drift = (wrong_language(own, expected_script, summary)
-                     or wrong_language(own, expected_script, headline))
+                     or (ask_headline and wrong_language(own, expected_script, headline)))
             if language_left > 0 and drift:
+                # In another language than the article (a Hindi article full of English terms
+                # summarized in English; a Hinglish one in English). Asked to fix it as a
+                # follow-up, the model mostly repeats what it can see (seen live with both), so
+                # start again from the article, with a reminder of its language added to the
+                # original request. Kept only if it is no longer in the wrong language; if it
+                # still is, the Bite is translated after the loop (_into_own_language).
                 language_left -= 1
                 language = describe(own, expected_script)
-                if drift == "english":
-                    # A Hinglish article answered in English. Asked to fix it as a follow-up,
-                    # the model mostly repeats the English it can see (1 of 2 fixed live), so
-                    # start again from the article, with a reminder of its language added to
-                    # the original request. Kept only if it is no longer in English.
-                    reason = "wrong_language"
-                    fallback = {"kind": "language", "measure": True,
-                                "answer": (headline, summary, tags, answer_text, messages)}
-                    request = first_messages[-1]
-                    messages = first_messages[:-1] + [{**request, "content": request["content"] + "\n\n"
-                                                       + self.prompts.language_restart.format(
-                                                           language=language, **self._placeholders())}]
-                    continue
-                retry("wrong_language", self.prompts.language_fix.format(
-                    language=language, **self._placeholders()), "language", True)
+                reason = "wrong_language"
+                fallback = {"kind": "language", "measure": True,
+                            "answer": (headline, summary, tags, answer_text, messages)}
+                request = first_messages[-1]
+                messages = first_messages[:-1] + [{**request, "content": request["content"] + "\n\n"
+                                                   + self.prompts.language_restart.format(
+                                                       language=language, **self._placeholders())}]
                 continue
             if repeats_left > 0 and repeated >= 2:
                 # The model looped (the same point written again and again, seen with qwen3.5:2b
@@ -547,13 +690,26 @@ class Summarizer:
             summary, unfinished = ended.text, ended.how
         cut = self._fit(summary, fmt)
         summary = cut.text
-        headline = headline or prep.title or summary.replace(BULLET, " ")
-        headline = self._cut(headline, lim.headline_max_chars).text
+        headline = title or headline or summary.replace(BULLET, " ")
+        hcut = self._cut(headline, lim.headline_max_chars)
+        headline = hcut.text
         if include and fmt.has_points:
             summary = self._add_asked_points(summary, headline, include, source_text)
+        translated = self._into_own_language(own, expected_script, headline, summary, tags,
+                                             ask_headline, emit, cancel, completions)
+        if translated:
+            headline, summary, translated_tags = translated
+            if translated_tags:
+                # The model's hashtags were in the Bite's wrong language too, so _tags drops
+                # them (not in the article). Their translation is kept instead: worded as a
+                # translation, it is often not in the article word for word either.
+                tags = {**tags, "translated_hashtags": translated_tags}
+            attempts += 1
 
         warnings: list[dict] = []
         hashtags, key_terms = self._tags(tags, source_text)
+        language = resolve(tags.get("language"), prep.plain_body)
+        suggested = self._suggest(key_terms, language.code, cancel, completions)
         facts = []
         if advanced:
             facts, unused, _, _ = self._fact_score(tags, headline, summary, source_text, include)
@@ -562,7 +718,9 @@ class Summarizer:
         missing = numbers_not_in_source(f"{headline} {summary}", source_text)
         if missing:
             warnings.append({"Code": "number_not_in_source", "Values": missing})
-        for text in (summary, headline):
+        if title and hcut.how != "none":
+            warnings.append({"Code": "headline_cut", "Values": []})
+        for text in ((summary, headline) if ask_headline else (summary,)):
             why = wrong_language(own, expected_script, text)
             if why == "script":
                 warnings.append({"Code": "script_mismatch", "Values": [expected_script, script_of(text)]})
@@ -583,4 +741,5 @@ class Summarizer:
                             prompt_version=self.prompts.version, fmt=fmt.id,
                             hashtags=hashtags, key_terms=key_terms, advanced=advanced,
                             facts=[f.as_dict() for f in facts],
-                            language=own.code if own else None)
+                            language=language, suggested=suggested,
+                            headline_source="author" if title else "model")

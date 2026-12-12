@@ -18,7 +18,8 @@ owned by other teams.
 | `bite_service/app/static/` | The demo page, and `bite-length.js` (the same length rule in JavaScript) |
 | `bite_service/app/output.py` | JSON schema, parsing and cleaning model output, the partial-JSON reader for streaming |
 | `bite_service/app/prepare.py` | HTML to text, input budget (head + headings + tail), prompt-injection delimiters |
-| `bite_service/app/language.py` | Languages: every Bite is in its article's own language (any script, never translated); script and language detection |
+| `bite_service/app/language.py` | Languages: every Bite is in its article's own language (any script); language detection (the service's own, plus the language the model names) |
+| `bite_service/app/translate.py` | Translating a finished Bite on request (`POST /v1/bite/translate`): same structure, names and figures, checked like a Bite |
 | `bite_service/app/llm.py` | The model behind one interface (`LlamaServerClient`, any OpenAI-compatible host) |
 | `bite_service/app/summarizer.py` | The pipeline: short-article bypass, retry to shorten, cut, fact warnings |
 | `bite_service/app/jobs.py` | One-at-a-time queue with place-in-line, cancel and dedupe |

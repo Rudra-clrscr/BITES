@@ -65,9 +65,13 @@ TAG_PROPERTIES: dict = {
     "key_terms": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_KEY_TERMS},
     "hashtags": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_HASHTAGS},
 }
+# Last in every answer: the article's language as the model names it (app/language.resolve).
+# NOT first: asked to name the language before writing, qwen3.5:2b answered "Hindi" for an
+# English article and then wrote the Bite in Hindi (3 runs in 4). Last, it writes as before.
+LANGUAGE_PROPERTY: dict = {"language": {"type": "string", "maxLength": 40}}
 # For an article short enough to be its own Bite: no summary, only the terms and tags.
-TAGS_ONLY_SCHEMA: dict = {"type": "object", "properties": dict(TAG_PROPERTIES),
-                          "required": list(TAG_PROPERTIES), "additionalProperties": False}
+TAGS_ONLY_SCHEMA: dict = {"type": "object", "properties": {**TAG_PROPERTIES, **LANGUAGE_PROPERTY},
+                          "required": [*TAG_PROPERTIES, *LANGUAGE_PROPERTY], "additionalProperties": False}
 
 
 @dataclass(frozen=True)
@@ -88,12 +92,14 @@ class Format:
     def has_points(self) -> bool:
         return any(p.kind == "points" for p in self.parts)
 
-    def schema(self, advanced: bool = False) -> dict:
+    def schema(self, advanced: bool = False, headline: bool = True) -> dict:
         """The JSON schema llama-server constrains decoding to. Properties are generated in
         this order, which the streaming composer relies on. Lengths are deliberately not in
-        it - see app/output.py. `advanced` puts the `facts` list first."""
+        it - see app/output.py. `advanced` puts the `facts` list first; `language` is last.
+        `headline=False` when the author wrote the title: the model does not write one."""
         props: dict = dict(FACTS_PROPERTY) if advanced else {}
-        props["headline"] = {"type": "string"}
+        if headline:
+            props["headline"] = {"type": "string"}
         for p in self.parts:
             if p.kind == "points":
                 props[p.name] = {"type": "array", "items": {"type": "string"},
@@ -102,6 +108,7 @@ class Format:
                 props[p.name] = {"type": "string"}
         # Last, so the summary streams first. Not part of the text: see app/hashtags.py.
         props.update(TAG_PROPERTIES)
+        props.update(LANGUAGE_PROPERTY)
         return {"type": "object", "properties": props, "required": list(props),
                 "additionalProperties": False}
 

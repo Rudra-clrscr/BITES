@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from app.config import QueueSettings
 from app.llm import LlmError
 from app.summarizer import Article, Summarizer, SummaryFailed
+from app.translate import TranslateRequest, translate
 
 log = logging.getLogger("bite.jobs")
 
@@ -72,12 +73,16 @@ class Job:
         return _key(self.article)
 
 
-def _key(a: Article) -> str | None:
+def _key(a: Article | TranslateRequest) -> str | None:
     """What makes two requests the same job: the content, the format AND whether it is an
     Advanced Bite, so asking for the bullet version while the paragraph is still running is a
-    second job, not the first one."""
+    second job, not the first one. A translation: the content, the target language and the text
+    (an edited Bite is translated again)."""
     if not a.content_id:
         return None
+    if isinstance(a, TranslateRequest):
+        text = hashlib.sha1(f"{a.headline}\n{a.summary}\n{' '.join(a.hashtags)}".encode()).hexdigest()[:12]
+        return f"translate:{a.source_type}:{a.content_id}:{a.target}:{text}"
     key = f"{a.source_type}:{a.content_id}:{a.format}" + (":advanced" if a.advanced else "")
     if a.include_facts:   # a rewrite with the author's facts is its own job
         key += ":include:" + hashlib.sha1("\n".join(sorted(a.include_facts)).encode()).hexdigest()[:12]
@@ -149,14 +154,16 @@ class JobQueue:
             pos = self._position(job)
             return {
                 "JobId": job.id,
+                "Kind": "translate" if isinstance(job.article, TranslateRequest) else "bite",
                 "Status": job.status,
                 "Position": pos,
                 "EstimatedWaitSec": self._wait_estimate(pos) if job.status == "queued" else None,
                 "SourceType": job.article.source_type,
                 "ContentId": job.article.content_id,
                 "Format": job.article.format,
-            "Advanced": bool(job.article.advanced),
-            "IncludeFacts": list(job.article.include_facts),
+                "Advanced": bool(job.article.advanced),
+                "IncludeFacts": list(job.article.include_facts),
+                "TargetLanguage": getattr(job.article, "target", None),
                 "Partial": {"Headline": job.partial["headline"], "Summary": job.partial["summary"]},
                 "Result": job.result,
                 "Error": job.error,
@@ -191,7 +198,8 @@ class JobQueue:
         # Refuse an empty article here, outside the lock: cheap, and needs no model. A short
         # article is queued like any other: its text is used as is, but the model still finds
         # its key terms and hashtags (a short call, see Summarizer.summarize).
-        self.summarizer.original_if_short(article)
+        if isinstance(article, Article):
+            self.summarizer.original_if_short(article)
         with self._cv:
             self._purge()
             key = _key(article)
@@ -289,7 +297,10 @@ class JobQueue:
 
         outcome: tuple[str, str, dict]
         try:
-            result = self.summarizer.summarize(job.article, on_event=on_event, cancel=job.cancel)
+            if isinstance(job.article, TranslateRequest):
+                result = translate(self.summarizer, job.article, on_event=on_event, cancel=job.cancel)
+            else:
+                result = self.summarizer.summarize(job.article, on_event=on_event, cancel=job.cancel)
             outcome = ("succeeded", "done", {"Result": result.as_dict()})
         except (SummaryFailed, LlmError) as e:
             if job.cancel.is_set() or e.code == "cancelled":

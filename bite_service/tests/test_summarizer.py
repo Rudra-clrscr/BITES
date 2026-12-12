@@ -25,7 +25,7 @@ def make(answers, **limits):
     return Summarizer(settings, client), client
 
 
-def article(body=LONG_BODY, title="GreenPack opens second plant"):
+def article(body=LONG_BODY, title=""):
     return Article(title=title, body=body)
 
 
@@ -115,10 +115,11 @@ def test_model_server_down_propagates_llm_error():
 
 def test_short_article_is_used_as_is_even_with_the_model_down():
     s, client = make([])   # the key-terms call fails: the Bite still goes out
-    r = s.summarize(article(body="<p>We hired 12 engineers in Indore this quarter. #hiring</p>"))
+    r = s.summarize(article(body="<p>We hired 12 engineers in Indore this quarter. #hiring</p>",
+                            title="GreenPack opens second plant"))
     assert r.Source == "original" and r.Attempts == 0
     assert r.Summary == "We hired 12 engineers in Indore this quarter. #hiring"
-    assert r.Headline == "GreenPack opens second plant"
+    assert r.Headline == "GreenPack opens second plant" and r.HeadlineSource == "author"
     assert r.Hashtags == ["#hiring"] and r.KeyTerms == []   # the author's own tag
     assert len(client.calls) == 1
 
@@ -131,7 +132,8 @@ def test_short_article_gets_key_terms_and_hashtags_from_the_model():
                     on_event=lambda k, d: events.append((k, d)))
     assert r.Source == "original" and r.Summary == "We hired 12 engineers in Indore this quarter."
     assert r.KeyTerms == ["engineers", "Indore"]               # "Mars" is not in the article
-    assert r.Hashtags == ["#Indore", "#EngineeringJobs"]       # nor is anything in #SpaceTravel
+    # Nor is anything in #SpaceTravel; the third comes from the key terms (at least 3).
+    assert r.Hashtags == ["#Indore", "#EngineeringJobs", "#engineers"]
     assert r.Attempts == 1 and r.PromptVersion == s.prompts.version
     assert ("summary", {"Delta": r.Summary}) in events
     # Same system prompt and article as a summary job; only the instruction after it differs.
@@ -225,3 +227,117 @@ def test_spaces_do_not_count_towards_the_limit():
     r = s.summarize(article())
     assert r.Summary == summary and r.Cut == "none" and r.Attempts == 1
     assert r.CharCount == 740 and r.CountRule == "word_chars"
+
+
+# -- the author's title is the headline ----------------------------------------------------
+
+def test_the_authors_title_is_the_headline_and_the_model_writes_none():
+    s, client = make([json.dumps({"summary": "We opened our second plant in Pune in March 2026, with 120 "
+                                              "people making 4.5 tonnes of compostable packaging a day.",
+                                  "key_terms": ["GreenPack"], "hashtags": ["#GreenPack"], "language": "English"})])
+    events = []
+    r = s.summarize(article(title="Our second plant is open"), on_event=lambda k, d: events.append((k, d)))
+    assert r.Headline == "Our second plant is open" and r.HeadlineSource == "author"
+    assert r.Summary.startswith("We opened our second plant")
+    # Not in the schema, not in the prompt: the model is told the title is the headline.
+    assert "headline" not in client.schemas[0]["properties"]
+    user = client.calls[0][1]["content"]
+    assert '"headline"' not in user.split("</article>")[1]
+    assert "do not write a headline" in user
+    # The preview shows the author's title at once.
+    assert events[0] == ("headline", {"Delta": "Our second plant is open"})
+
+
+def test_without_a_title_the_model_writes_the_headline():
+    s, client = make([answer("GreenPack doubles down in Pune", "We opened our second plant in Pune in March "
+                             "2026, with 120 people making 4.5 tonnes of compostable packaging a day.")])
+    r = s.summarize(article(title=""))
+    assert r.Headline == "GreenPack doubles down in Pune" and r.HeadlineSource == "model"
+    assert "headline" in client.schemas[0]["properties"]
+
+
+def test_a_title_over_the_limit_is_cut_at_a_word_and_flagged():
+    title = "GreenPack Industries opens its second compostable packaging plant in Chakan, Pune, with 120 jobs"
+    s, _ = make([json.dumps({"summary": "We opened our second plant in Pune in March 2026, with 120 people "
+                                        "making 4.5 tonnes of compostable packaging a day."})])
+    r = s.summarize(article(title=title))
+    assert r.HeadlineCharCount <= 80 and r.HeadlineSource == "author"
+    assert title.startswith(r.Headline.rstrip("…").rstrip())
+    assert {"Code": "headline_cut", "Values": []} in r.Warnings
+
+
+def test_an_english_title_on_a_hindi_article_is_not_a_language_retry():
+    hindi = ("हमने 2018 में इंदौर में एक छोटी सी मसाला यूनिट शुरू की थी। आज हमारी कंपनी हर महीने 85 टन "
+             "मसाले बनाती है और 11 राज्यों में 1,200 दुकानों तक पहुँचती है। ") * 6
+    s, client = make([json.dumps({"summary": "हमने 2018 में इंदौर में मसाला यूनिट शुरू की। आज कंपनी हर महीने "
+                                             "85 टन मसाले बनाती है और 11 राज्यों में 1,200 दुकानों तक पहुँचती है।"})])
+    r = s.summarize(article(body=hindi, title="Sharma Spices: from Indore to 11 states"))
+    assert len(client.calls) == 1 and r.Headline == "Sharma Spices: from Indore to 11 states"
+    assert not [w for w in r.Warnings if w["Code"] in ("script_mismatch", "language_mismatch")]
+
+
+def test_translated_hashtags_are_topped_up_from_the_key_terms_in_the_articles_script():
+    hindi = ("हमने 2018 में इंदौर में एक छोटी सी मसाला यूनिट शुरू की थी। आज शर्मा स्पाइसेज़ हर महीने 85 टन "
+             "मसाले बनाती है। FSSAI सर्टिफ़िकेशन के बाद बिक्री बढ़ी। ") * 6
+    s, _ = make([json.dumps({"headline": "इंदौर से 11 राज्यों तक",
+                             "summary": "हमने 2018 में इंदौर में मसाला यूनिट शुरू की। आज शर्मा स्पाइसेज़ हर महीने 85 टन मसाले बनाती है।",
+                             "key_terms": ["शर्मा स्पाइसेज़", "इंदौर", "FSSAI", "मसाले"],
+                             "hashtags": ["#SharmaSpices", "#Indore", "#FSSAI"]})])
+    r = s.summarize(article(body=hindi))
+    # The two English translations are not in the article; the key terms replace them.
+    assert r.Hashtags[0] == "#FSSAI" and "#SharmaSpices" not in r.Hashtags and "#Indore" not in r.Hashtags
+    assert "#इंदौर" in r.Hashtags and len(r.Hashtags) >= 3
+
+
+# -- suggested hashtags in more languages --------------------------------------------------
+
+HINDI_BODY = ("हमने 2018 में इंदौर में एक छोटी सी मसाला यूनिट शुरू की थी। आज शर्मा स्पाइसेज़ हर महीने 85 टन "
+              "मसाले बनाती है। FSSAI सर्टिफ़िकेशन के बाद बिक्री बढ़ी। ") * 8
+
+
+def test_suggested_hashtags_come_in_the_bites_language_then_english():
+    from app.config import SuggestSettings
+    bite = json.dumps({"headline": "इंदौर से 11 राज्यों तक",
+                       "summary": "हमने 2018 में इंदौर में मसाला यूनिट शुरू की। आज शर्मा स्पाइसेज़ हर महीने 85 टन मसाले बनाती है।",
+                       "key_terms": ["शर्मा स्पाइसेज़", "इंदौर", "FSSAI"], "hashtags": ["#इंदौर"], "language": "Hindi"})
+    # "मसाले" in the English list is in the wrong script: not offered as English.
+    terms = json.dumps({"english": ["Sharma Spices", "Indore", "मसाले"]})
+    s, client = make([bite, terms])
+    s.settings.suggest = SuggestSettings(languages=("en", "hi"))
+    r = s.summarize(article(body=HINDI_BODY))
+    assert r.SuggestedHashtags == [
+        {"Hashtag": "#शर्मास्पाइसेज़", "Language": "hi"}, {"Hashtag": "#इंदौर", "Language": "hi"},
+        {"Hashtag": "#FSSAI", "Language": "en"},     # Latin letters: not a Hindi tag
+        {"Hashtag": "#SharmaSpices", "Language": "en"}, {"Hashtag": "#Indore", "Language": "en"}]
+    # Hindi is the Bite's own language: only English is asked for, with exactly one per term.
+    schema = client.schemas[1]
+    assert list(schema["properties"]) == ["english"] and schema["properties"]["english"]["maxItems"] == 3
+    assert "शर्मा स्पाइसेज़" in client.calls[1][0]["content"]
+
+
+def test_a_failed_suggestion_call_still_returns_the_bite():
+    from app.config import SuggestSettings
+    bite = json.dumps({"headline": "GreenPack in Pune", "summary": "We opened our second plant in Pune in March "
+                       "2026, with 120 people making 4.5 tonnes of compostable packaging a day.",
+                       "key_terms": ["GreenPack Industries", "Pune"], "hashtags": ["#GreenPack"], "language": "English"})
+    s, _ = make([bite])            # no answer left for the suggestion call: the model is "down"
+    s.settings.suggest = SuggestSettings(languages=("en", "hi"))
+    r = s.summarize(article())
+    assert r.Summary.startswith("We opened") and r.SuggestedHashtags == [
+        {"Hashtag": "#GreenPackIndustries", "Language": "en"}, {"Hashtag": "#Pune", "Language": "en"}]
+
+
+def test_english_key_terms_of_a_hindi_bite_are_english_tags_and_hindi_ones_are_asked_for():
+    from app.config import SuggestSettings
+    bite = json.dumps({"headline": "एजेंटिक एआई का दौर",
+                       "summary": "हमने 2018 में इंदौर में मसाला यूनिट शुरू की। आज शर्मा स्पाइसेज़ हर महीने 85 टन मसाले बनाती है।",
+                       "key_terms": ["Sovereign Compute", "शर्मा स्पाइसेज़"], "hashtags": [], "language": "Hindi"})
+    terms = json.dumps({"english": ["Sovereign Compute", "Sharma Spices"],
+                        "hindi": ["सॉवरेन कंप्यूट", "शर्मा स्पाइसेज़"]})
+    s, client = make([bite, terms])
+    s.settings.suggest = SuggestSettings(languages=("en", "hi"))
+    r = s.summarize(article(body=HINDI_BODY + "अब हम Sovereign Compute पर भी काम करते हैं।"))
+    assert list(client.schemas[1]["properties"]) == ["english", "hindi"]
+    assert {"Hashtag": "#SovereignCompute", "Language": "en"} in r.SuggestedHashtags
+    assert {"Hashtag": "#सॉवरेनकंप्यूट", "Language": "hi"} in r.SuggestedHashtags
+    assert not [x for x in r.SuggestedHashtags if x["Language"] == "hi" and x["Hashtag"].isascii()]

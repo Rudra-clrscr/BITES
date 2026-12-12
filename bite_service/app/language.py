@@ -1,7 +1,8 @@
 """Which language an article - and so its Bite - is in.
 
 A Bite is always written in its article's own language, whatever that language is: it is a
-summary, never a translation.
+summary, never a translation. Translating a finished Bite is a separate request the user makes
+(POST /v1/bite/translate, Summarizer.translate), into one of LANGUAGES.
 
 The service checks a Bite's SCRIPT (app/textlen.script_of), not its language: a 2B model that
 drifts into the wrong language nearly always drifts into the wrong script (Hindi article ->
@@ -16,7 +17,7 @@ from dataclasses import dataclass
 
 import regex
 
-from app.textlen import SCRIPT_NAMES, SCRIPTS, script_of
+from app.textlen import SCRIPT_NAMES, SCRIPTS, written_in
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ _WORDS = regex.compile(r"[\p{L}\p{M}]+")
 def detect(text: str) -> Language | None:
     """The language of `text`, when it is one of LANGUAGES and the guess is safe; else None
     (another language, mixed scripts, or too little text to tell)."""
-    script = script_of(text)
+    script = written_in(text)
     if script in _BY_SCRIPT:
         return LANGUAGES[_BY_SCRIPT[script]]
     if script == "arabic":
@@ -96,16 +97,96 @@ def reads_as_english(text: str) -> bool:
     return en >= 3 and 4 * hing <= en
 
 
+def lacks_hindi(text: str) -> bool:
+    """A text long enough to tell that has hardly any Hindi function words ("hai", "mein",
+    "ke"): it is not Hinglish. For a translation INTO Hinglish, where anything else is wrong."""
+    words = [w.casefold() for w in _WORDS.findall(text)]
+    return len(words) >= 12 and sum(w in _HINGLISH for w in words) < 2
+
+
 def wrong_language(lang: Language | None, script: str, text: str) -> str | None:
     """Why `text` is not in the language of an article in `script` that `detect` gave `lang`
     for: "script" (another script than the article's), "english" (a Hinglish article's Bite in
     English), or None. A mixed or unknown script on either side is not judged."""
-    own = script_of(text)
+    own = written_in(text)
     if script in SCRIPTS and own in SCRIPTS and own != script:
         return "script"
     if lang is not None and lang.code == "hi-Latn" and reads_as_english(text):
         return "english"
     return None
+
+
+# Languages outside LANGUAGES that the MODEL may name for an article (resolve): their code, so a
+# result can carry one. Not translation targets.
+_OTHER_CODES = {
+    "arabic": "ar", "assamese": "as", "chinese": "zh", "dutch": "nl", "french": "fr", "german": "de",
+    "indonesian": "id", "italian": "it", "japanese": "ja", "kashmiri": "ks", "konkani": "kok",
+    "korean": "ko", "maithili": "mai", "malay": "ms", "nepali": "ne", "persian": "fa",
+    "portuguese": "pt", "russian": "ru", "sanskrit": "sa", "sindhi": "sd", "sinhala": "si",
+    "spanish": "es", "swahili": "sw", "thai": "th", "turkish": "tr", "vietnamese": "vi",
+}
+# The same languages by their own names, as the model sometimes writes them ("francais").
+_OTHER_ALIASES = {"francais": "french", "français": "french", "espanol": "spanish", "español": "spanish",
+                  "deutsch": "german", "portugues": "portuguese", "português": "portuguese",
+                  "italiano": "italian", "nederlands": "dutch", "bahasa indonesia": "indonesian",
+                  "farsi": "persian", "nepali bhasa": "nepali"}
+_NAME = regex.compile(r"^[\p{L}][\p{L} ()'-]{0,39}$")
+
+
+@dataclass(frozen=True)
+class Detected:
+    code: str | None    # LANGUAGES code, an ISO 639 code from _OTHER_CODES, or None
+    name: str | None    # in English, for display: "Hindi", "Hinglish", "French"
+
+
+def find(value: str | None) -> Language | None:
+    """A language of LANGUAGES by its code ("ta", "hi-Latn"), English name ("Tamil") or own
+    name ("தமிழ்"), any case; else None."""
+    key = " ".join((value or "").split()).casefold()
+    if not key:
+        return None
+    for lang in LANGUAGES.values():
+        if key in (lang.code.casefold(), lang.name.casefold(), lang.native.casefold()):
+            return lang
+    return None
+
+
+def resolve(model_name: str | None, text: str) -> Detected:
+    """The language of `text`, from the service's own detection (`detect`) and the language the
+    model named for it. Detection wins when it can tell: it is certain where a 2B model's guess
+    is not. The model's name fills in what detection cannot tell (French, Arabic, a Latin
+    article that is neither English nor Hinglish), but never against the script: a Tamil-script
+    article is not "Hindi", whatever the model says."""
+    own = detect(text)
+    if own is not None:
+        return Detected(own.code, own.name)
+    name = " ".join((model_name or "").split()).strip(" .")
+    if not _NAME.match(name):
+        return Detected(None, None)
+    script = written_in(text)
+    lang = find(name)
+    if lang is not None:
+        if script == "latin" and lang.code in ("en", "hi", "hi-Latn"):
+            # `detect` reports English or Hinglish as soon as it sees their common words; it saw
+            # none, so the model's "English" / "Hinglish" is a guess with nothing behind it
+            # (qwen3.5:2b called a French article "Hinglish").
+            return Detected(None, None)
+        if lang.script == script or script not in SCRIPTS:
+            return Detected(lang.code, lang.name)
+        # Right language, other script: "Hindi" for Latin letters is Hinglish.
+        twin = next((l for l in LANGUAGES.values()
+                     if l.code.split("-")[0] == lang.code.split("-")[0] and l.script == script), None)
+        return Detected(twin.code, twin.name) if twin else Detected(None, None)
+    key = _OTHER_ALIASES.get(name.casefold(), name.casefold())
+    if key in _OTHER_CODES:
+        return Detected(_OTHER_CODES[key], key.title())
+    return Detected(None, name.title())
+
+
+def catalog() -> list[dict]:
+    """The languages a Bite can be translated into, for a picker (GET /v1/bite/languages)."""
+    return [{"Code": l.code, "Name": l.name, "Native": l.native, "Script": l.script}
+            for l in LANGUAGES.values()]
 
 
 def describe(lang: Language | None, script: str) -> str:

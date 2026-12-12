@@ -149,7 +149,7 @@ LONGER = {"headline": "H2", "summary": ("GreenPack Industries opened its second 
 def test_a_short_bite_of_a_long_article_is_expanded_once():
     s, client = lengthen_on(SHORT, LONGER)
     events = []
-    r = s.summarize(Article(title="T", body=LONG_BODY), on_event=lambda k, d: events.append((k, d)))
+    r = s.summarize(Article(title="", body=LONG_BODY), on_event=lambda k, d: events.append((k, d)))
     assert r.Attempts == 2 and r.Headline == "H2" and r.CharCount > length(SHORT["summary"])
     assert ("reset", {"Attempt": 2, "Reason": "too_short"}) in events
     retry = client.calls[1]
@@ -159,14 +159,14 @@ def test_a_short_bite_of_a_long_article_is_expanded_once():
 
 def test_an_expansion_that_is_not_longer_keeps_the_first_answer():
     s, _ = lengthen_on(SHORT, {"headline": "H2", "summary": "Pune plant."})
-    r = s.summarize(Article(title="T", body=LONG_BODY))
+    r = s.summarize(Article(title="", body=LONG_BODY))
     assert r.Summary == SHORT["summary"] and r.Headline == "H"
 
 
 def test_an_expansion_that_fails_keeps_the_first_answer():
     s, client = lengthen_on(SHORT)
     client.answers.append("not json at all")
-    r = s.summarize(Article(title="T", body=LONG_BODY))
+    r = s.summarize(Article(title="", body=LONG_BODY))
     assert r.Summary == SHORT["summary"] and r.Attempts == 2
 
 
@@ -179,7 +179,7 @@ def test_a_bite_already_half_the_article_is_not_asked_to_expand():
                                         "Most of the new staff trained with ITI Pune.",
                                         "Orders from food delivery kitchens keep growing."]}
     s, client = lengthen_on(half)
-    r = s.summarize(Article(title="T", body=body, format="highlights"))
+    r = s.summarize(Article(title="", body=body, format="highlights"))
     assert 2 * r.CharCount >= length(body) - 20 and r.CharCount < 500
     assert r.Attempts == 1 and len(client.calls) == 1
 
@@ -187,7 +187,7 @@ def test_a_bite_already_half_the_article_is_not_asked_to_expand():
 def test_a_short_article_with_a_much_shorter_bite_is_expanded():
     body = "GreenPack opened its second plant in Pune in March 2026 with 120 people. " * 14  # ~850
     s, client = lengthen_on(SHORT, LONGER)
-    r = s.summarize(Article(title="T", body=body))
+    r = s.summarize(Article(title="", body=body))
     assert len(client.calls) == 2 and r.Headline == "H2"
 
 

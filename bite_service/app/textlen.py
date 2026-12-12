@@ -257,6 +257,16 @@ def script_of(text: str) -> str:
     reported so a Bite that came back in a different script from the one asked for is caught,
     and so the bake-off can score language match.
     """
+    counts = script_counts(text)
+    total = sum(counts.values())
+    if total == 0:
+        return "unknown"
+    script, n = max(counts.items(), key=lambda kv: kv[1])
+    return script if n / total >= 0.8 else "mixed"
+
+
+def script_counts(text: str) -> dict[str, int]:
+    """How many letters (and marks) of `text` are in each script."""
     counts: dict[str, int] = {}
     for ch in text:
         # Letters AND marks: an Indic vowel sign (ा, ி) is a mark, and without them a Hindi
@@ -264,8 +274,28 @@ def script_of(text: str) -> str:
         if unicodedata.category(ch)[0] in "LM":
             s = _script_of_char(ord(ch))
             counts[s] = counts.get(s, 0) + 1
-    total = sum(counts.values())
-    if total == 0:
-        return "unknown"
-    script, n = max(counts.items(), key=lambda kv: kv[1])
-    return script if n / total >= 0.8 else "mixed"
+    return counts
+
+
+# A text "mixed" by script_of whose non-Latin script has at least this share of the letters is
+# in that script, for its LANGUAGE: a Hindi article about "Agentic AI" and "Sovereign Compute"
+# keeps those terms in English letters, and can be a third or more Latin.
+WRITTEN_IN_SHARE = 0.3
+
+
+def written_in(text: str) -> str:
+    """The script a text's LANGUAGE is written in: script_of, except that a text in one
+    non-Latin script with English words in Latin letters among it is that script, not
+    "mixed". What the language checks use (app/language.py); script_of is what is reported."""
+    script = script_of(text)
+    if script != "mixed":
+        return script
+    counts = script_counts(text)
+    others = {s: n for s, n in counts.items() if s not in ("latin", "other") and s in SCRIPTS}
+    if not others:
+        return script
+    main, n = max(others.items(), key=lambda kv: kv[1])
+    # One non-Latin script (not two mixed together), with a real share of the text.
+    if n >= WRITTEN_IN_SHARE * sum(counts.values()) and n >= 0.8 * sum(others.values()):
+        return main
+    return script

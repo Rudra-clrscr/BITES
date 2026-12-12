@@ -70,7 +70,8 @@ def test_create_job_then_result(app_client):
     result = done["Result"]
     assert result["Source"] == "model" and result["CharCount"] <= 750
     assert result["PromptVersion"] == Settings().prompts().version
-    assert result["Headline"].startswith("\U0001F331")
+    # The article's Title is the headline: the model is not asked for one.
+    assert result["Headline"] == "Plant" and result["HeadlineSource"] == "author"
 
 
 def test_stream_delivers_every_event_and_resumes(app_client):
@@ -345,7 +346,7 @@ def test_wait_returns_the_finished_bite_in_one_response(app_client):
     assert r.status_code == 200
     data = r.get_json()["Data"]
     assert data["Status"] == "succeeded" and data["JobId"]
-    assert data["Result"]["Source"] == "model" and data["Result"]["Headline"].startswith("\U0001F331")
+    assert data["Result"]["Source"] == "model" and data["Result"]["Headline"] == "Plant"
     assert data["Result"]["CharCount"] <= 750
     bad = c.post("/v1/bite/jobs", json={"Body": LONG, "Wait": "yes"})
     assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "Wait"
@@ -386,7 +387,7 @@ def test_wait_works_without_background_worker():
     r = app.test_client().post("/v1/bite/jobs", json={"Title": "Plant", "Body": LONG, "Wait": True})
     assert r.status_code == 200
     data = r.get_json()["Data"]
-    assert data["Status"] == "succeeded" and data["Result"]["Headline"].startswith("\U0001F331")
+    assert data["Status"] == "succeeded" and data["Result"]["Headline"] == "Plant"
 
 
 def test_the_old_create_endpoint_is_gone(app_client):

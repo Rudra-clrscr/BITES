@@ -42,7 +42,7 @@ def test_every_format_asks_for_hashtags_after_the_text():
     for fmt in FORMATS.values():
         props = list(fmt.schema()["properties"])
         # Key terms first, then the hashtags picked from them, both after the text.
-        assert props[-2:] == ["key_terms", "hashtags"] and props[0] == "headline"
+        assert props[-3:] == ["key_terms", "hashtags", "language"] and props[0] == "headline"
         assert fmt.schema()["properties"]["hashtags"]["maxItems"] == MAX_HASHTAGS
     assert "hashtags" in Settings().prompts().system
 

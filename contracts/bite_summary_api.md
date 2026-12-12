@@ -54,7 +54,7 @@ gone: it is this endpoint with `"Wait": true`.)
 | Field | Required | Notes |
 |---|---|---|
 | `Body` | yes | The article body as stored. HTML or plain text. Max 100,000 characters (413 above). `ArticleContent` or `Content` are accepted as the same field when `Body` is absent. |
-| `Title` | no | Max 1,000 characters. |
+| `Title` | no | Max 1,000 characters. **When given, it is the Bite's headline**, exactly as the author wrote it: the model is not asked for a headline (`HeadlineSource: "author"`). Over 80 characters it is cut at a word, with a `headline_cut` warning. Leave it empty to have the model write the headline. |
 | `BodyFormat` | no | `html`, `text` or `auto` (default, sniffed). |
 | `SourceType` | no | `article` (default), `network_article`, `post`, `group_post`. Not used for scoring. Used with `ContentId` to deduplicate. |
 | `ContentId` | no, but send it | The article id. String or integer, max 128 characters. A second POST for the same `SourceType` + `ContentId` + `Format` + `Advanced` while a job is queued or running returns **that same job** (202, `Message: "A job for this content is already in progress."`), so a double tap costs nothing. A different `Format`, `Advanced` switched, or different `IncludeFacts`, is a separate job. |
@@ -107,25 +107,83 @@ the Bite being written instead of a spinner.
 
 A Bite is always written in its **article's own language**, whatever it is: Hindi stays Hindi
 in Devanagari, Tamil stays Tamil, Urdu stays Urdu, Hinglish stays Hinglish. It is a summary,
-never a translation, and there is no field to ask for another language. Checked on the real
+never a translation. Translating a finished Bite is a separate request the user makes: see
+"Translating a Bite" below. Checked on the real
 model (BONC B&G AI) with English, Hindi, Hinglish, Marathi, Bengali, Tamil and Urdu articles;
 the service also recognises Gujarati, Punjabi, Odia, Telugu, Kannada and Malayalam.
 
-If the Bite comes back in a different script from the article (a 2B model sometimes answers a
-Hindi article in English), the service asks for it once more in the article's language
-(`reset` with `wrong_language`) and flags it with `script_mismatch` if it still is not.
-A Hinglish article answered in English is the same script, so it is checked by words instead
-(English function words such as "the", "with", "and", with hardly any Hindi ones such as
-"hai", "mein", "ne"). That retry starts again from the article, with a reminder to write in
-Hinglish (the model tends to repeat English it can see), and `language_mismatch` flags it if it is
-still English.
+If the Bite comes back in another language than the article, the service fixes it; the
+author is never handed a Bite in a language they did not write in:
+
+1. It starts again from the article once, with a reminder of its language (`reset` with
+   `wrong_language`). Not as a follow-up turn: the model tends to repeat a wrong answer it can see.
+2. Still in the wrong language: the Bite is translated into the article's language, the same way
+   as `POST /v1/bite/translate` (`reset` with `translating`). Only the headline is translated
+   when only the headline is wrong. (`retries.translate_fallback: 0` turns this off.)
+3. Still wrong after that: `script_mismatch` or `language_mismatch` flags it.
+
+"Another language" is checked by script: a Hindi or Tamil article's Bite in Latin letters, or the
+reverse. An article in one script with English terms among it (a Hindi article on "Agentic AI"
+and "Sovereign Compute", a third of it in Latin letters) counts as that script, so its Bite must
+be in it too, with those terms kept as they are. A Hinglish article answered in English is the
+same script, so it is checked by words instead (English function words such as "the", "with",
+"and", with hardly any Hindi ones such as "hai", "mein", "ne").
 Figures are checked in any digit system: `২৬ কোটি` in a Bengali Bite matches `26 crore`.
 
-`Result.Language` is the article's (and so the Bite's) language code when the service can tell:
-`en`, `hi`, `hi-Latn` (Hinglish), `mr`, `bn`, `gu`, `pa`, `or`, `ta`, `te`, `kn`, `ml`, `ur`.
-Hindi and Marathi, and English and Hinglish, are told apart by their common words. `null` for
-anything else (a French article: the Bite is still French). `Result.Script` is the script the
-Bite is written in.
+**Detecting the language.** Every Bite reports its article's language in two fields, to store
+and to show next to the hashtags and the location:
+
+- `Result.Language`: a code. `en`, `hi`, `hi-Latn` (Hinglish), `mr`, `bn`, `gu`, `pa`, `or`, `ta`,
+  `te`, `kn`, `ml`, `ur`, or an ISO 639 code such as `fr` for a language outside that list.
+- `Result.LanguageName`: its name in English, for display: "Hindi", "Hinglish", "French".
+
+The model names the article's language first in every answer, and the service checks it: its own
+detection (the script, and common words to tell Hindi from Marathi and English from Hinglish)
+wins where it can tell, and the model's answer can never contradict the script. The model's
+answer fills in the rest, so a French article reports `fr` / "French". Both are `null` when
+neither can tell. `Result.Script` is the script the Bite is written in.
+
+## Translating a Bite
+
+`POST /v1/bite/translate` translates a finished Bite into a language the user picks: the author
+who wants their Bite in another language, or a reader who wants to read it in theirs.
+`GET /v1/bite/languages` lists the languages (`Code`, `Name`, `Native`, `Script`), the 13 above.
+
+```json
+{
+  "Headline": "GreenPack opens second Pune plant with 120 jobs",
+  "Summary": "• GreenPack opened its second plant in Chakan, Pune.\n• It employs 120 people.",
+  "Hashtags": ["#GreenPack", "#Pune"],
+  "TargetLanguage": "hi",
+  "ContentId": "1042",
+  "Wait": true
+}
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `Summary` | yes | The Bite as it is now (after the author's edits), at most 750 characters. Bullet points (`• `) stay bullet points, the same number of them. |
+| `TargetLanguage` | yes | A `Code` from `/v1/bite/languages` (or its English name). |
+| `Headline`, `Hashtags` | no | Translated too. Up to 5 hashtags. |
+| `SourceLanguage` | no | The Bite's `Language`, if stored. Detected otherwise. |
+| `ContentId`, `SourceType` | no | A second request for the same Bite, text and language while one runs returns that job. |
+| `Wait` | no | As for Bites: `200` with the result, or `202` and the job. |
+
+It is a job in the same queue as Bites (there is one model), with the same `GET
+/v1/bite/jobs/{id}`, stream and cancel; `Data.Kind` is `"translate"`. The result has
+`Headline`, `Summary`, `Hashtags`, `Language` / `LanguageName` (the target),
+`SourceLanguage` / `SourceLanguageName`, the counts, `Format` (the structure kept), `Warnings`,
+`Model` and `PromptVersion`. Names and figures are kept as written; the warnings point at what
+to check: `number_not_in_source` (a figure that was not in the original), `number_left_out` (a
+figure of the original that is missing), `script_mismatch` / `language_mismatch` (still not in
+the language asked for, after one retry), `summary_cut`. A Bite already in that language is
+`422 same_language`. A translation is a draft like a Bite: show it before it replaces anything.
+
+Hindi (Devanagari) into Hinglish goes through English: Hindi to English, then English to
+Hinglish, two model calls (`Attempts` counts both; only the second streams). Asked to do it in
+one step, the model copies the Devanagari or writes another language. A "Hinglish" translation
+with hardly any Hindi words in it ("hai", "mein", "ke") is retried and flagged with
+`language_mismatch` like an English one.
 
 ## Formats
 
@@ -217,7 +275,7 @@ a `: keep-alive` comment arrives every 15 s.
 | `fact` | `{"Text": "lead time rose from 9 to 14 days"}` | Advanced Bite only, before the headline: one fact found in the article. Optional to show ("Collecting facts: 4 found") |
 | `headline` | `{"Delta": "Green"}` | append to the headline |
 | `summary` | `{"Delta": "Pack opened"}` | append to the summary |
-| `reset` | `{"Attempt": 2, "Reason": "too_long"}` | clear both fields (and any facts shown): the model is writing it again (`too_long`: over 750; `too_short`: under 500 characters and under half the article, so it is asked for more detail once; `missing_facts`: Advanced Bite only, it left out the article's figures or wrote a number that is not there; `wrong_language`: the headline or summary came back in another script than the article (a Hindi or Tamil article's Bite in Latin letters, or the reverse), or a Hinglish article's Bite came back in English, so it is written again in the article's language once; `repeated_points`: the model looped, writing the same bullet point again and again, so it starts once more from the article; `invalid_output`) |
+| `reset` | `{"Attempt": 2, "Reason": "too_long"}` | clear both fields (and any facts shown): the model is writing it again (`too_long`: over 750; `too_short`: under 500 characters and under half the article, so it is asked for more detail once; `missing_facts`: Advanced Bite only, it left out the article's figures or wrote a number that is not there; `wrong_language`: the headline or summary came back in another script than the article (a Hindi or Tamil article's Bite in Latin letters, or the reverse), or a Hinglish article's Bite came back in English, so it is written again in the article's language once; `translating`: it was still in another language after that, so it is being translated into the article's language; `repeated_points`: the model looped, writing the same bullet point again and again, so it starts once more from the article; `invalid_output`) |
 | `done` | `{"Result": {...}}` | **replace** the streamed text with `Result.Headline` / `Result.Summary` |
 | `failed` | `{"code": "timeout", "message": "..."}` | offer manual writing |
 | `cancelled` | `{"code": "cancelled", ...}` | nothing |
@@ -245,20 +303,22 @@ timeout to stop.
 
 ```json
 {
-  "Headline": "🌱 GreenPack opens its second plant in Pune",
+  "Headline": "We opened our second plant in Pune",
+  "HeadlineSource": "author",
   "Summary": "We opened our second plant in Chakan, Pune last month ...",
   "Source": "model",
-  "CharCount": 491, "HeadlineCharCount": 43,
+  "CharCount": 491, "HeadlineCharCount": 28,
   "CountRule": "word_chars", "MaxChars": 750, "HeadlineMaxChars": 80,
   "ReadTimeSec": 25,
   "Script": "latin",
   "Language": "en",
+  "LanguageName": "English",
   "Attempts": 1,
   "Cut": "none",
   "InputTruncated": true,
   "Warnings": [{"Code": "number_not_in_source", "Values": ["150"]}],
   "Model": "BONC B&G AI",
-  "PromptVersion": "bite-summary-v13",
+  "PromptVersion": "bite-summary-v17",
   "Timing": {"TtftMs": 31000, "TotalMs": 58000, "PromptTokens": 1012, "CompletionTokens": 162},
   "Format": "brief",
   "Hashtags": ["#CompostablePackaging", "#Pune", "#GreenPack"],
@@ -271,15 +331,17 @@ timeout to stop.
 | Field | Use |
 |---|---|
 | `Headline`, `Summary` | The draft for the author's preview. Never publish without the author confirming. |
+| `HeadlineSource` | `author` (the request's `Title`, used as it is), `model` (no `Title` was sent, so the model wrote it) or `text` (no `Title` and no model: the start of a short article's own text). |
 | `Source` | `model`, or `original` when the article was short enough to use as is. |
 | `CharCount`, `HeadlineCharCount`, `CountRule` | Measured with the length rule below (`word_chars`). Always ≤ `MaxChars` / `HeadlineMaxChars`. |
 | `ReadTimeSec` | The "20 sec read" label. Recompute after edits (formula below). |
 | `Script` | The script the Summary is written in: `latin`, `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `oriya`, `tamil`, `telugu`, `kannada`, `malayalam`, `sinhala`, `arabic` (Urdu too), `cyrillic`, `greek`, `hebrew`, `thai`, `hangul`, `cjk`, `other`; `mixed` when no script has 80% of the letters, `unknown` when there are none. Hinglish in Latin letters reads as `latin`. Treat it as an open string: more values may come. |
-| `Language` | The Bite's language code, which is always its article's (see "Languages"), or `null` when the service could not tell. Store it with the Bite. |
+| `Language`, `LanguageName` | The Bite's language, which is always its article's (see "Languages"): a code (`hi`, `hi-Latn`, `ta`, `fr`) and its name in English for display ("Hindi"), next to the hashtags and location. `null` when it could not be told. Store them with the Bite. |
 | `Cut` | `none`, or how the text was shortened: `point` (whole bullet points dropped from the end), `sentence`, `word` (ends with "…"), or `hard`. |
 | `Format` | The format this Bite was written in. Store it with the Bite. |
 | `Hashtags` | 0 to 5 suggested topic tags, each `"#Tag"`. Their own field: never inside `Summary` or `Headline`, and **not counted in the 750**. Usually 3 to 5; can be empty (the model gave none it could back up from the article, or it was down). The author may edit them; see "Hashtags" below. |
-| `KeyTerms` | 0 to 8 important terms the model found in the article (products, companies, places, industries, programmes, events), as written there. The hashtags are picked from them. Show them to the author as one-tap hashtag suggestions; storing them is optional. |
+| `KeyTerms` | 0 to 8 important terms the model found in the article (products, companies, places, industries, programmes, events), as written there. The hashtags are picked from them. Storing them is optional. |
+| `SuggestedHashtags` | One-tap hashtag suggestions for the author, in more than one language: `[{"Hashtag": "#स्वायत्तएजेंट", "Language": "hi"}, {"Hashtag": "#AutonomousAgents", "Language": "en"}, ...]`. The key terms as hashtags in the Bite's own language come first, then the same terms translated into English and Hindi (whichever is not the Bite's language; `suggest.languages` in settings), by one short extra model call after the Bite. A name kept as written (`#SIDBI`) appears once. Can hold only the Bite's own language if that call failed. Show them grouped by language; storing them is optional. |
 | `Advanced` | Whether this is an Advanced Bite. Store it with the Bite. |
 | `Facts` | Advanced Bite only (else `[]`): up to 12 facts from the article, each `{"Text": "3,400 stainless steel impellers", "Used": true, "Asked": false}`, where `Used` says whether the Bite carries it and `Asked` whether the author asked for it (`IncludeFacts`; those come first). Show them to the author as a checklist so they can add a fact left out; storing them is optional. |
 | `Warnings` | Things the preview should point the author at (table below). They are advisory and never block publishing. |
@@ -289,11 +351,13 @@ timeout to stop.
 | Warning `Code` | Meaning | Preview hint |
 |---|---|---|
 | `number_not_in_source` | A figure in the Bite does not appear in the article (`Values` lists them). Reformatted figures ("2.5 lakh" for "2,50,000") are flagged too. | "Check these numbers" |
-| `script_mismatch` | The headline or summary is in another script than the article, even after the `wrong_language` retry. `Values`: [the article's script, the script it is in]. | "This summary is in a different language from your article" |
+| `script_mismatch` | The headline or summary is in another script than the article, even after the `wrong_language` retry and the translation. `Values`: [the article's script, the script it is in]. | "This summary is in a different language from your article" |
 | `language_mismatch` | A Hinglish article's headline or summary is in English, even after the `wrong_language` retry. `Values`: [the article's language, the Bite's language], i.e. `["hi-Latn", "en"]`. | "This summary is in a different language from your article" |
 | `summary_cut` | The model ran long and the end was cut. | "We shortened this. Check the ending." |
+| `headline_cut` | The author's `Title` is over 80 characters, so the headline is cut at a word. | "Your title was shortened. Check it." |
 | `model_stopped_early` | The model hit its output cap mid-sentence. The unfinished sentence was removed and the rest kept. | "Check the ending." |
 | `input_truncated` | The article was long, so the model saw its start, its headings and its last paragraph only. | (informational) |
+| `number_left_out` | Translations only: a figure of the original that the translation does not have (`Values` lists them). | "Check these numbers" |
 | `facts_left_out` | Advanced Bite only: facts with figures that are not in the Bite (`Values` lists them). | "These facts aren't in the Bite" |
 
 ## Length rule: the .NET server must implement this exactly
@@ -387,8 +451,11 @@ Hashtags are a list stored with the Bite, separate from the text. The model firs
 article's key terms (`KeyTerms`), then picks 3 to 5 of them as hashtags; any hashtag or term
 that shares no word with the article is dropped. Hashtags the author already wrote in the
 article come first. Hashtags are in the article's own language and script (`#দার্জিলিং`,
-`#नाशिक`): when the model translated every one of them into English, they are made from the key
-terms instead. This happens for short articles used as is too. The author may add,
+`#नाशिक`, `#கோயம்புத்தூர்`), with names the article writes in Latin letters kept as they are
+(`#FSSAI` in a Hindi article). When the model translated some of them into English, they are
+dropped and the Bite is topped up to at least 3 from the key terms, which are in the article's
+language. This happens for short articles used as is too. A translated Bite
+(`POST /v1/bite/translate`) gets its hashtags translated with it. The author may add,
 remove or edit them, and the server must check the list **on every save**:
 
 - At most **5** hashtags, no duplicates (compare case-insensitively). An empty list is fine.
@@ -411,6 +478,7 @@ remove or edit them, and the server must check the list **on every save**:
 | `bad_response` | The model server answered with something unusable |
 | `invalid_output` | The model's output did not parse, after a retry |
 | `empty_summary` | The model returned an empty summary, after a retry |
+| `same_language` | Translations only (`422`): the Bite is already in the language asked for |
 | `internal_error` | A bug in this service. Report it. |
 
 All of them mean the same thing to the author: "We couldn't write this one, so write it yourself."

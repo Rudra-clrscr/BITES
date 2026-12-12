@@ -42,6 +42,7 @@ class ModelOutput:
     hashtags: list = None  # raw, as the model wrote them; app/hashtags.normalize cleans them
     key_terms: list = None  # the important terms the model found, that the hashtags come from
     facts: list = None      # Advanced Bite only: the facts the model copied from the article
+    language: str = ""      # the article's language as the model named it (app/language.resolve)
 
     @property
     def summary(self) -> str:
@@ -53,8 +54,9 @@ class ModelOutput:
 _FENCE = regex.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", regex.IGNORECASE)
 
 
-def parse(raw: str, fmt: Format | None = None) -> ModelOutput:
+def parse(raw: str, fmt: Format | None = None, headline: bool = True) -> ModelOutput:
     """The model's text as a headline and the pieces of `fmt` (default: brief), or OutputError.
+    `headline=False`: none was asked for (the author wrote the title), so none is required.
 
     Codes: `empty_output`, `invalid_json`, `not_an_object`, `missing_field`, `wrong_type`,
     `empty_field`.
@@ -77,6 +79,8 @@ def parse(raw: str, fmt: Format | None = None) -> ModelOutput:
             raise OutputError("invalid_json", "the model output is not JSON") from None
     if not isinstance(data, dict):
         raise OutputError("not_an_object", "the model output is not a JSON object")
+    if not headline:
+        data = {**data, "headline": data.get("headline") if isinstance(data.get("headline"), str) else ""}
     if "headline" not in data:
         raise OutputError("missing_field", "the model output has no 'headline'")
     if not isinstance(data["headline"], str):
@@ -95,8 +99,10 @@ def parse(raw: str, fmt: Format | None = None) -> ModelOutput:
         parts[name] = value
     # Hashtags are a suggestion on the side: missing or malformed ones never fail the Bite.
     tags, terms = string_list(data.get("hashtags")), string_list(data.get("key_terms"))
+    language = data.get("language")
     return ModelOutput(headline=data["headline"], parts=parts, hashtags=tags, key_terms=terms,
-                       facts=string_list(data.get("facts")))
+                       facts=string_list(data.get("facts")),
+                       language=language if isinstance(language, str) else "")
 
 
 def string_list(value) -> list[str]:
@@ -288,8 +294,10 @@ class StreamReader:
         fields = partial_fields(self.buffer)
         facts = fields.get("facts")
         if isinstance(facts, list):
-            # The last item may still be arriving, until the next key (the headline) starts.
-            done = len(facts) if "headline" in fields else len(facts) - 1
+            # The last item may still be arriving, until the next key (the headline, or the
+            # first piece of the Bite when the author wrote the title) starts.
+            following = "headline" in fields or any(p.name in fields for p in self.fmt.parts)
+            done = len(facts) if following else len(facts) - 1
             for fact in facts[self._facts_sent:done]:
                 deltas.append(("fact", fact))
             self._facts_sent = max(self._facts_sent, done)
