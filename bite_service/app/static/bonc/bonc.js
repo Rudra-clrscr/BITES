@@ -742,11 +742,15 @@ function cardHTML(d) {
     ${d.tagline ? `<div class="cchip" style="background:rgba(245,179,1,0.12);color:#fde68a;border-color:rgba(245,179,1,0.3)">${esc(d.tagline)}</div>` : ""}
     <div class="cauthor">
       <div class="av">${esc(initials(d.authorName))}</div>
-      <div><div class="n">${esc(d.authorName)}</div><div class="r">${esc(d.authorRole ? d.authorRole + " · " : "")}${esc(ago(d.createdAt || Date.now()))}${d.location ? ` · 📍 ${esc(d.location)}` : ""}</div></div>
+      <div><div class="n">${esc(d.authorName)}</div><div class="r">${esc(d.authorRole ? d.authorRole + " · " : "")}${esc(ago(d.createdAt || Date.now()))}${d.location ? ` · 📍 ${esc(d.location)}` : ""}${d.languageName ? ` · 🌐 ${esc(d.languageName)}` : ""}</div></div>
     </div>
     ${Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
     <div class="cbody bsum">${body}</div>
     ${hashtagsHTML(d.hashtags)}
+    ${d.isStory && d.summary ? (d.translatedFrom
+      ? `<div class="ctranslate"><span>🌐 Translated from ${esc(d.translatedFrom)} by BONC B&amp;G AI</span><button data-act="showoriginal">Show original</button></div>`
+      : `<div class="ctranslate"><select class="ctr-select" aria-label="Translate to">${langOptionsHTML(d.language === "en" ? "hi" : "en", { exclude: d.language })}</select>
+          <button data-act="translate" ${d.translating ? "disabled" : ""}>${d.translating ? "Translating…" : "🌐 Translate"}</button></div>`) : ""}
     <div class="cmeta">
       <span>${d.summary ? readTimeSec(d.summary) + " sec read" : "— sec read"}</span>
       <span>${d.showCount && d.summary ? `${biteLength(d.summary)} / ${LIMITS.max}` : ""}</span>
@@ -856,7 +860,7 @@ function renderFeed() {
           <span class="avatar sq">${esc(initials(b.authorName))}</span>
           <div class="who">
             <b>${esc(b.authorName)}</b>
-            <small>${esc(b.authorRole ? b.authorRole + " · " : "")}${esc(ago(b.createdAt))}</small>
+            <small>${esc(b.authorRole ? b.authorRole + " · " : "")}${esc(ago(b.createdAt))}${b.location ? " · 📍 " + esc(b.location) : ""}${b.languageName ? " · 🌐 " + esc(b.languageName) : ""}</small>
           </div>
           <button class="btn btn-primary sm" data-act="viewbite-direct" data-bite-idx="${i}">Open Story ⚡</button>
         </div>
@@ -1566,6 +1570,7 @@ function onEvent(block) {
         : data.Reason === "too_short" ? " (the first try was short, so it's adding more detail from your article)"
         : data.Reason === "missing_facts" ? " (the first try left out figures from your article, so it's putting them in)"
         : data.Reason === "wrong_language" ? " (the first try was in a different language from your article, so it's rewriting it in yours)"
+        : data.Reason === "translating" ? " (the AI kept answering in another language, so it's translating the Bite into your article's language)"
         : data.Reason === "repeated_points" ? " (the first try repeated itself, so it's starting again)" : " (trying again)";
       setBanner("Rewriting…" + attemptNote, "warn"); break;
     case "done": flow.done = true; finished(data.Result); break;
@@ -1635,7 +1640,9 @@ const WARNING_WORDS = {
   number_not_in_source: (v) => `<b>Check these numbers:</b> ${v.map(esc).join(", ")}. We couldn't find them in your article.`,
   script_mismatch: () => `<b>Different language:</b> this summary is not in the same script as your article.`,
   language_mismatch: () => `<b>Different language:</b> your post is in Hinglish but this summary is in English.`,
+  number_left_out: (v) => `<b>Check these numbers:</b> ${v.map(esc).join(", ")} ${v.length > 1 ? "are" : "is"} in the original but not in the translation.`,
   summary_cut: () => `<b>We shortened the ending</b> to fit ${LIMITS.max} characters. Make sure it still reads well.`,
+  headline_cut: () => `<b>Your title was shortened</b> to fit ${LIMITS.headline} characters. Check it still reads well.`,
   model_stopped_early: () => `<b>The ending was cut off</b>, so we removed the unfinished sentence.`,
   input_truncated: () => `Your article is long, so the summary is based on its start, headings and last paragraph.`,
   facts_left_out: (v) => `<b>Facts left out:</b> ${v.length} of the facts we found aren't in the Bite. Tick them below to insert them or have the Bite rewritten with them.`,
@@ -1649,6 +1656,7 @@ function detailsHTML(r, fallbackFormat) {
   const t = r.Timing || {};
   const s = (ms) => ms == null ? "—" : (ms / 1000).toFixed(1) + " s";
   return [["Source", r.Source === "original" ? "your own text" : "AI summary"],
+    ["Title", r.HeadlineSource === "author" ? "yours, kept as written" : r.HeadlineSource === "text" ? "from your text" : "written by AI"],
     ["Format", formatLabel(r.Format || fallbackFormat)], ["Advanced", r.Advanced ? "on: built on the article's facts" : "off"],
     ["Key terms", (r.KeyTerms || []).join(", ") || "—"], ["Model", r.Model || "—"],
     ["Prompt", r.PromptVersion || "—"], ["Attempts", r.Attempts], ["First words after", s(t.TtftMs)], ["Written in", s(t.TotalMs)]]
@@ -1823,6 +1831,8 @@ $("bPublish").onclick = async () => {
     editedByAuthor: !gen || gen.headline !== headline || gen.summary !== summary
       || (gen.hashtags || []).join(" ") !== hashtags.join(" "), generated: gen,
     model: gen && gen.model, promptVersion: gen && gen.promptVersion, charCount: d.Summary.Length,
+    language: (flow.result && flow.result.Language) || (old && old.language) || null,
+    languageName: (flow.result && flow.result.LanguageName) || (old && old.languageName) || null,
   };
   S.bites.push(newBite);
 
@@ -1884,6 +1894,29 @@ function closeViewer() {
   renderBites();
 }
 
+// A reader's translation of a Bite in the story viewer, per Bite id: what the card shows instead
+// of the Bite's own text until "Show original". Kept for this page only, never saved.
+const storyTranslations = {};
+
+async function translateStoryBite(b) {
+  const target = $("storyPhone").querySelector(".ctr-select")?.value;
+  if (!target) return;
+  if (speechSynth && speechSynth.speaking) { speechSynth.cancel(); speechActive = false; }
+  storyPaused = true; clearTimeout(vTimer); vTimer = null;   // hold the story while it translates
+  storyTranslations[b.id] = { translating: true };
+  renderStoryKeepTimer();
+  try {
+    const t = await translateBite({ headline: b.headline, summary: b.summary, hashtags: b.hashtags || [], target, source: b.language });
+    storyTranslations[b.id] = { headline: t.Headline, summary: t.Summary, hashtags: t.Hashtags && t.Hashtags.length ? t.Hashtags : b.hashtags,
+                                language: t.Language, languageName: t.LanguageName,
+                                translatedFrom: b.languageName || t.SourceLanguageName || "the original" };
+  } catch (e) {
+    delete storyTranslations[b.id];
+    toast("Could not translate: " + e.message);
+  }
+  if (liveBites()[vIndex] && liveBites()[vIndex].id === b.id) renderStoryKeepTimer();
+}
+
 function renderStory() {
   const list = liveBites(); const b = list[vIndex]; if (!b) return closeViewer();
   S.seen[b.id] = true;
@@ -1893,7 +1926,7 @@ function renderStory() {
   const post = postById(b.postId);
   const coverImage = b.coverImage || (post && post.coverImage) || "";
   $("storyPhone").innerHTML = `<div class="tapzone l" data-act="prev"></div><div class="tapzone r" data-act="next"></div>` + cardHTML({
-    ...b, coverImage, postId: b.postId, index: vIndex, total: list.length, readTime: secs, liked: !!S.liked[b.id], saved: !!S.saved[b.id], isStory: true, isPaused: storyPaused,
+    ...b, ...storyTranslations[b.id], coverImage, postId: b.postId, index: vIndex, total: list.length, readTime: secs, liked: !!S.liked[b.id], saved: !!S.saved[b.id], isStory: true, isPaused: storyPaused,
   });
   $("vPrev").disabled = vIndex === 0; $("vNext").disabled = vIndex === list.length - 1;
   watchStoryScroll(0);
@@ -1923,7 +1956,7 @@ function renderStoryKeepTimer() {
   const coverImage = b.coverImage || (post && post.coverImage) || "";
   const bars = $("storyPhone").querySelector(".bars")?.outerHTML;
   $("storyPhone").innerHTML = `<div class="tapzone l" data-act="prev"></div><div class="tapzone r" data-act="next"></div>` + cardHTML({
-    ...b, coverImage, postId: b.postId, index: vIndex, total: list.length, readTime: readTimeSec(b.summary), liked: !!S.liked[b.id], saved: !!S.saved[b.id], isStory: true, isPaused: storyPaused });
+    ...b, ...storyTranslations[b.id], coverImage, postId: b.postId, index: vIndex, total: list.length, readTime: readTimeSec(b.summary), liked: !!S.liked[b.id], saved: !!S.saved[b.id], isStory: true, isPaused: storyPaused });
   if (bars) {
     const newBars = $("storyPhone").querySelector(".bars");
     if (newBars) newBars.outerHTML = bars;
@@ -2006,6 +2039,8 @@ $("viewer").addEventListener("click", (e) => {
     case "prev": step(-1); break;
     case "next": step(1); break;
     case "tts": toggleAudioNarration(); break;
+    case "translate": translateStoryBite(b); break;
+    case "showoriginal": delete storyTranslations[b.id]; renderStoryKeepTimer(); break;
     case "playpause": toggleStoryPause(); break;
     case "editbite": {
       if (isMineBite(b)) { closeViewer(); openEditForBite(b); }
@@ -2523,6 +2558,8 @@ const cbState = {
   lastPayload: null,
   result: null,
   postFilter: "all",
+  language: { code: null, name: null },   // the Bite's language: detected by the AI, or picked
+  untranslated: null,                     // the text before "Translate", for Undo
 };
 
 function cbHighlightTags(text) {
@@ -2543,6 +2580,128 @@ function cbExtractHashtags(text, extraTags = []) {
     if (out.length >= HASHTAGS.max) break;
   }
   return out;
+}
+
+// ------------------------------------------------------------------ languages + translation
+// The languages a Bite can be translated into (GET /v1/bite/languages), loaded once. A Bite's
+// own language comes with the AI result (Result.Language / LanguageName) and may be outside it.
+let LANGS = [];
+const langsReady = fetch("/v1/bite/languages", { headers: headers(false) })
+  .then((r) => r.json()).then((d) => { if (d && d.Success) LANGS = d.Data || []; }).catch(() => {});
+const langByCode = (code) => LANGS.find((l) => l.Code === code) || null;
+const langLabel = (l) => (l.Native && l.Native !== l.Name ? `${l.Native} · ${l.Name}` : l.Name);
+
+// <option>s for a language picker. `extra`: a language outside LANGS to offer too ({code, name}).
+function langOptionsHTML(selected, { blank = "", exclude = null, extra = null } = {}) {
+  const opts = blank ? [`<option value="">${esc(blank)}</option>`] : [];
+  if (extra && extra.name && !langByCode(extra.code)) {
+    opts.push(`<option value="${esc(extra.code || extra.name)}" selected>${esc(extra.name)}</option>`);
+  }
+  for (const l of LANGS) {
+    if (l.Code === exclude) continue;
+    opts.push(`<option value="${esc(l.Code)}"${l.Code === selected ? " selected" : ""}>${esc(langLabel(l))}</option>`);
+  }
+  return opts.join("");
+}
+
+// A finished Bite translated by the service (POST /v1/bite/translate), waiting for the result.
+async function translateBite({ headline, summary, hashtags, target, source }) {
+  const r = await fetch("/v1/bite/translate", {
+    method: "POST", headers: headers(true),
+    body: JSON.stringify({ Headline: headline, Summary: summary, Hashtags: hashtags || [], TargetLanguage: target,
+                           SourceLanguage: langByCode(source) ? source : undefined, Wait: true }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.Success) throw new Error((d.Data && d.Data.message) || d.Message || `HTTP ${r.status}`);
+  return d.Data.Result;
+}
+
+// The create form keeps the hashtags as a last line of the Summary text: split them off for
+// translation (they go as their own field) and put the translated ones back the same way.
+function cbSplitTagLine(text) {
+  const lines = String(text || "").trim().split("\n");
+  const last = (lines[lines.length - 1] || "").trim();
+  if (lines.length > 1 && last && last.split(/\s+/).every((w) => w.startsWith("#"))) {
+    return { body: lines.slice(0, -1).join("\n").trim(), tags: cbExtractHashtags(last) };
+  }
+  return { body: String(text || "").trim(), tags: [] };
+}
+
+// The Language field of the create form: what the AI detected, or what the author picked.
+function cbSetLanguage(code, name) {
+  cbState.language = { code: code || null, name: name || (langByCode(code) || {}).Name || null };
+  const sel = $("cbLanguage");
+  sel.innerHTML = langOptionsHTML(code, { blank: "Not set", extra: { code, name: cbState.language.name } });
+  if (!code && cbState.language.name) sel.value = cbState.language.name;
+  $("cbLangHint").textContent = code || name ? "detected from your text · change it if it's wrong" : "pick the language you wrote in";
+  const target = $("cbTranslateTo");
+  const keep = target.value;
+  target.innerHTML = langOptionsHTML(null, { exclude: code });
+  if (keep && keep !== code && langByCode(keep)) target.value = keep;
+  else target.value = code === "en" ? "hi" : "en";
+}
+
+// Step 1: the language the author wants the Bite in. Empty: the article's own (the AI always
+// writes the Bite in its article's language); another one: translated once the Bite is ready.
+function cbFillBiteLanguagePick() {
+  const sel = $("cbBiteLanguage");
+  if (!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = langOptionsHTML(keep, { blank: "Same as the article" });
+  sel.value = keep && langByCode(keep) ? keep : "";
+}
+langsReady.then(cbFillBiteLanguagePick);
+
+function cbUpdateTitleHint() {
+  const hint = $("cbTitleHint");
+  if (hint) hint.textContent = $("cbTitle").value.trim()
+    ? "Your title is the Bite's title, kept as you wrote it."
+    : "Leave it empty and AI writes the Bite's title.";
+}
+
+function cbResetLanguage() {
+  cbState.untranslated = null;
+  $("cbUndoTranslateBtn").hidden = true;
+  cbSetStatus("cbTranslateStatus", "", "");
+  langsReady.then(() => cbSetLanguage(null, null));
+}
+
+async function cbTranslateCurrent() {
+  const target = $("cbTranslateTo").value;
+  const lang = langByCode(target);
+  const headline = $("cbTitle2").value.trim();
+  const { body, tags } = cbSplitTagLine($("cbSummary2").value);
+  if (!lang || !body) { toast(body ? "Pick a language to translate to." : "Write or generate the Bite first."); return; }
+  if (biteLength(body) > LIMITS.max) { toast(`Shorten the summary to ${LIMITS.max} characters first.`); return; }
+  const btn = $("cbTranslateBtn");
+  btn.disabled = true; btn.textContent = "Translating…";
+  cbSetStatus("cbTranslateStatus", `🌐 Translating your Bite into <b>${esc(langLabel(lang))}</b>… this takes about a minute on the server.`, "");
+  try {
+    const t = await translateBite({ headline, summary: body, hashtags: tags, target, source: cbState.language && cbState.language.code });
+    cbState.untranslated = cbState.untranslated || { headline: $("cbTitle2").value, summary: $("cbSummary2").value, language: { ...cbState.language } };
+    $("cbTitle2").value = t.Headline || headline;
+    $("cbSummary2").value = t.Hashtags && t.Hashtags.length ? `${t.Summary}\n\n${t.Hashtags.join(" ")}` : t.Summary;
+    cbSetLanguage(t.Language, t.LanguageName);
+    $("cbUndoTranslateBtn").hidden = false;
+    cbUpdateStep2UI(); cbUpdateCoverPreview();
+    const warn = (t.Warnings || []).length ? `<ul class="checks">${warningsHTML(t.Warnings)}</ul>` : "";
+    cbSetStatus("cbTranslateStatus", `✅ Translated from ${esc(t.SourceLanguageName || "the original")} into <b>${esc(t.LanguageName)}</b>. Check it before you post: names and figures should match.${warn}`, warn ? "warn" : "ok");
+  } catch (e) {
+    cbSetStatus("cbTranslateStatus", `Could not translate: ${esc(e.message)}`, "error");
+  } finally {
+    btn.disabled = false; btn.textContent = "🌐 Translate";
+  }
+}
+
+function cbUndoTranslation() {
+  const u = cbState.untranslated;
+  if (!u) return;
+  $("cbTitle2").value = u.headline; $("cbSummary2").value = u.summary;
+  cbSetLanguage(u.language.code, u.language.name);
+  cbState.untranslated = null;
+  $("cbUndoTranslateBtn").hidden = true;
+  cbSetStatus("cbTranslateStatus", "", "");
+  cbUpdateStep2UI(); cbUpdateCoverPreview();
 }
 
 function cbRenderFormatPick() {
@@ -2659,24 +2818,42 @@ function cbRenderKeyPoints() {
   $("cbAddKeyPointBtn").disabled = cbState.keyPoints.length >= 3;
 }
 
+// The suggested tags under the summary: the Bite's own hashtags, then the suggestions of every
+// language (Result.SuggestedHashtags: the key terms in the Bite's language, English and Hindi),
+// a row per language. Tapping one adds it to the summary's tag line.
 function cbRenderTerms() {
-  const terms = (cbState.result && cbState.result.KeyTerms) || [];
-  const tags = (cbState.result && cbState.result.Hashtags) || [];
-  const summaryVal = ($("cbSummary2") && $("cbSummary2").value) || "";
-  const combined = [...tags];
-  for (const t of terms) {
-    const hash = termToHashtag(t);
-    if (!combined.some((x) => x.toLowerCase() === hash.toLowerCase())) combined.push(hash);
-  }
+  const r = cbState.result || {};
+  const own = r.Language || null;
+  const suggested = (r.SuggestedHashtags && r.SuggestedHashtags.length) ? r.SuggestedHashtags
+    : (r.KeyTerms || []).map((t) => ({ Hashtag: termToHashtag(t), Language: own }));
+  const seen = new Set();
+  const groups = [];          // [{ code, tags }], the Bite's hashtags first
+  const add = (code, tag) => {
+    const k = tag.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    let g = groups.find((x) => x.code === code);
+    if (!g) { g = { code, tags: [] }; groups.push(g); }
+    g.tags.push(tag);
+  };
+  (r.Hashtags || []).forEach((t) => add("__bite", t));
+  suggested.forEach((s) => add(s.Language || own, s.Hashtag));
   const box = $("cbTerms");
   if (!box) return;
-  box.hidden = !combined.length;
-  if (!combined.length) { box.innerHTML = ""; return; }
-  const low = summaryVal.toLowerCase();
-  box.innerHTML = `<span class="lbl">Suggested tags:</span>` + combined.map((tag) => {
+  box.hidden = !seen.size;
+  if (!seen.size) { box.innerHTML = ""; return; }
+  const low = (($("cbSummary2") && $("cbSummary2").value) || "").toLowerCase();
+  const chip = (tag) => {
     const used = low.includes(tag.toLowerCase());
     return `<button type="button" class="${used ? "used" : ""}" data-cb-term-tag="${esc(tag)}">${used ? "✓ " : "+ "}${esc(tag)}</button>`;
-  }).join("");
+  };
+  const label = (code) => {
+    if (code === "__bite") return "";
+    const l = langByCode(code);
+    return `<span class="term-lang">🌐 ${esc(l ? langLabel(l) : (code === own && r.LanguageName) || code || "Other")}</span>`;
+  };
+  box.innerHTML = `<span class="lbl">Suggested tags:</span>` +
+    groups.map((g) => `<div class="term-group">${label(g.code)}${g.tags.map(chip).join("")}</div>`).join("");
 }
 
 function cbUpdateStep2UI() {
@@ -2725,6 +2902,7 @@ function cbResetStep2Fields() {
   $("cbTaglineRow").hidden = true;
   $("cbAddTaglineBtn").hidden = false;
   $("cbLocation").value = "";
+  cbResetLanguage();
   $("cbPhotoUrlRow").hidden = true;
   $("cbPhotoUrlInput").value = "";
   $("cbWarnings").innerHTML = "";
@@ -2868,6 +3046,14 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
     }
   }
   $("cbSummary2").value = summaryText;
+  const wantLanguage = ($("cbBiteLanguage") && $("cbBiteLanguage").value) || "";
+  langsReady.then(() => {
+    cbSetLanguage(result.Language, result.LanguageName);
+    if (wantLanguage && wantLanguage !== result.Language && langByCode(wantLanguage)) {
+      $("cbTranslateTo").value = wantLanguage;
+      cbTranslateCurrent();
+    }
+  });
 
   if ($("cbTrimNotice")) {
     const showTrim = cbState.sourceOrigChars > LIMITS.max;
@@ -2894,7 +3080,8 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
   $("cbDetails").innerHTML = detailsHTML(result, payload.Format || cbState.format);
 
   cbGoStep(2);
-  cbSetStatus("cbStatus", `✨ <b>${isRegen ? "Regenerated Bite ready!" : "AI draft ready!"}</b> Customise your cover, colour, font or text below, preview it, and tap <b>Post Bite</b>.`, "ok");
+  const titleNote = result.HeadlineSource === "author" ? " Your title is kept as you wrote it." : "";
+  cbSetStatus("cbStatus", `✨ <b>${isRegen ? "Regenerated Bite ready!" : "AI draft ready!"}</b>${titleNote} Customise your cover, colour, font or text below, preview it, and tap <b>Post Bite</b>.`, "ok");
   if ($("cbPreviewModal") && !$("cbPreviewModal").hidden) cbOpenPreviewModal();
 }
 
@@ -3085,6 +3272,9 @@ function initCreateBiteTab() {
     cbRenderPostList();
   };
 
+  $("cbTitle").addEventListener("input", cbUpdateTitleHint);
+  $("cbBody").addEventListener("input", cbUpdateTitleHint);   // fired when a post fills both
+
   $("cbSubmit").onclick = () => {
     const title = $("cbTitle").value.trim();
     const bodyText = $("cbBody").value.trim();
@@ -3265,6 +3455,16 @@ function initCreateBiteTab() {
 
   $("cbTitle2").addEventListener("input", cbUpdateStep2UI);
   $("cbSummary2").addEventListener("input", cbUpdateStep2UI);
+  $("cbTranslateBtn").addEventListener("click", cbTranslateCurrent);
+  $("cbUndoTranslateBtn").addEventListener("click", cbUndoTranslation);
+  $("cbLanguage").addEventListener("change", () => {
+    const v = $("cbLanguage").value;
+    const l = langByCode(v);
+    cbState.language = l ? { code: l.Code, name: l.Name } : { code: null, name: v || null };
+    $("cbLangHint").textContent = v ? "set by you" : "pick the language you wrote in";
+    $("cbTranslateTo").innerHTML = langOptionsHTML(null, { exclude: cbState.language.code });
+    $("cbTranslateTo").value = cbState.language.code === "en" ? "hi" : "en";
+  });
   $("cbInsertHashtagBtn").onclick = () => cbInsertIntoSummary("#");
   $("cbInsertMentionBtn").onclick = () => cbInsertIntoSummary("@");
   $("cbTerms").addEventListener("click", (e) => {
@@ -3338,6 +3538,8 @@ function initCreateBiteTab() {
       tagline,
       keyPoints,
       location,
+      language: cbState.language.code,
+      languageName: cbState.language.name,
       cardColor: cbState.color,
       font: cbState.font,
       createdAt: Date.now(),

@@ -27,12 +27,22 @@ retries:
   language: 1                # extra attempts when the Bite came back in another script than its
                              # language: a Hindi or Tamil article's Bite in Latin letters
                              # (or the reverse). Qwen3.5 2B did this on 2 of 3 Hindi articles.
+  translate_fallback: 1      # a Bite STILL in another language than its article after the
+                             # `language` retry is translated into the article's language (only
+                             # its headline, when only that is wrong), so the author is never
+                             # handed a Bite in a language they did not write in. 0: flag it only.
   repeats: 1                 # a fresh attempt when the model looped - the same point written again
                              # and again (qwen3.5:2b, about 1 Tamil Bite in 6-8) - sent with
                              # llm.loop_presence_penalty and kept only if it gives a longer Bite.
   facts: 1                   # Advanced Bite: extra attempts when it uses too few of the article's
                              # figures or has a number that is not in the article. The new answer
                              # is kept only if it is better on those two counts.
+
+# Suggested hashtags in more languages: the Bite's key terms are translated into each of these
+# that is not the Bite's own language (one short model call after the Bite, ~2-5 s on a laptop),
+# and offered to the author as one-tap hashtags (Result.SuggestedHashtags). [] turns it off.
+suggest:
+  languages: [en, hi]
 
 # Advanced Bite: an option on any format, for articles where the plain Bite came out "about"
 # the topic and left out the numbers. The model copies the facts first, then writes around them.

@@ -27,6 +27,7 @@ def _no_lengthen_retry_by_default(monkeypatch):
     def init(self, *args, **kwargs):
         kwargs.setdefault("lengthen", 0)
         kwargs.setdefault("language", 0)     # same for the "wrong language" retry
+        kwargs.setdefault("translate_fallback", 0)   # and for its translation after that
         original(self, *args, **kwargs)
 
     monkeypatch.setattr(config.Retries, "__init__", init)

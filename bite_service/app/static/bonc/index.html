@@ -154,6 +154,7 @@
             <div class="field">
               <label for="cbTitle">Article Title <span class="muted small">(optional)</span></label>
               <input class="input" id="cbTitle" maxlength="1000" placeholder="Enter or paste article title">
+              <small class="muted cb-field-hint" id="cbTitleHint">Leave it empty and AI writes the Bite's title.</small>
             </div>
             <div class="field">
               <label for="cbBody">Whole Article Content <span class="req">*</span> <span class="counter inline" id="cbBodyCount">0 chars</span></label>
@@ -162,6 +163,13 @@
             <div class="field">
               <div class="format-pick-label">Bite Format</div>
               <div class="format-pick" id="cbFormatPick" role="radiogroup" aria-label="AI Bite format"></div>
+            </div>
+            <div class="field">
+              <label for="cbBiteLanguage">Bite Language</label>
+              <select class="select sm cb-lang-select" id="cbBiteLanguage" aria-label="Language of the Bite">
+                <option value="">Same as the article</option>
+              </select>
+              <small class="muted cb-field-hint" id="cbBiteLanguageHint">AI writes the Bite in your article's language. Pick another one to get it translated.</small>
             </div>
             <label class="adv-toggle" for="cbAdvanced">
               <input type="checkbox" id="cbAdvanced" role="switch">
@@ -356,6 +364,22 @@
               <input class="cb-loc-input" id="cbLocation" maxlength="100" placeholder="Add location — e.g. Harvard University">
               <span class="cb-loc-arrow">›</span>
             </div>
+          </div>
+
+          <!-- Language: detected by the AI, can be changed; Translate rewrites the Bite in another one -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Language</b> <span class="muted" id="cbLangHint">detected from your text</span></div>
+            <div class="cb-location-box">
+              <span class="cb-loc-ico">🌐</span>
+              <select class="cb-loc-input cb-lang-select" id="cbLanguage" aria-label="Language of your Bite"></select>
+            </div>
+            <div class="cb-translate-row">
+              <span class="muted small">Translate to</span>
+              <select class="select sm" id="cbTranslateTo" aria-label="Translate your Bite to"></select>
+              <button type="button" class="btn btn-outline xs" id="cbTranslateBtn">🌐 Translate</button>
+              <button type="button" class="btn-text-link" id="cbUndoTranslateBtn" hidden>↺ Undo translation</button>
+            </div>
+            <div class="banner" id="cbTranslateStatus" hidden></div>
           </div>
 
           <ul class="checks" id="cbWarnings"></ul>

@@ -5,6 +5,8 @@
     GET    /v1/bite/jobs/<id>/stream     the same as Server-Sent Events, live
     DELETE /v1/bite/jobs/<id>            cancel (the author left the preview)
     POST   /v1/bite/measure              the length rule applied to a headline/summary
+    POST   /v1/bite/translate            a Bite translated into another language (a job too)
+    GET    /v1/bite/languages            the languages a Bite can be translated into
     GET    /health  /ready
     GET    /docs  /openapi.yaml          Swagger UI and the OpenAPI spec (always on)
     GET    /demo  /demo/samples.json     developer demo, only with DEMO_PAGE=1
@@ -35,7 +37,9 @@ from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
 from app.hashtags import HASHTAG_MAX_CHARS, MAX_HASHTAGS
 from app.hashtags import check as check_hashtags
 from app.jobs import QueueFull
+from app.language import LANGUAGES, catalog, find, resolve
 from app.summarizer import Article, SummaryFailed
+from app.translate import TranslateRequest
 from app.textlen import COUNT_RULE, length, read_time_sec
 
 MAX_FACT_CHARS = 200   # one IncludeFacts item
@@ -175,6 +179,7 @@ _FAILURE_HTTP_STATUS = {
     "timeout": 504,
     "bad_response": 502,
     "cancelled": 409,
+    "same_language": 422,
     "internal_error": 500,
 }
 
@@ -191,6 +196,12 @@ def create_job():
     article, err = _parse_article()
     if err:
         return err
+    return _queue(article, "Bite")
+
+
+def _queue(item, what: str):
+    """Queue a Bite (an Article) or a translation (a TranslateRequest) and answer: 202 with the
+    job, or with `"Wait": true` 200 with the result / the failure as an error."""
     wait = (request.get_json(silent=True) or {}).get("Wait", False)
     if wait is None:
         wait = False
@@ -200,10 +211,10 @@ def create_job():
     queue = svc.queue
     try:
         if wait:
-            job = queue.submit_and_wait(article, timeout=max(60.0, float(svc.settings.llm.total_timeout_sec) * 3.0))
+            job = queue.submit_and_wait(item, timeout=max(60.0, float(svc.settings.llm.total_timeout_sec) * 3.0))
             created = True
         else:
-            job, created = queue.submit(article)
+            job, created = queue.submit(item)
     except SummaryFailed as e:
         return _error(422, e.code, e.message)
     except QueueFull:
@@ -213,19 +224,79 @@ def create_job():
     data = _with_urls(queue.snapshot(job))
     if wait:
         if not job.done:
-            return _error(504, "timeout", "timed out waiting for the Bite; it is still queued or running",
+            return _error(504, "timeout", f"timed out waiting for the {what}; it is still queued or running",
                           JobId=job.id, StreamUrl=data["StreamUrl"])
         if job.status != "succeeded":
             job_err = job.error or {}
             code = job_err.get("code", "internal_error")
-            return _error(_FAILURE_HTTP_STATUS.get(code, 500), code, job_err.get("message", "could not create the Bite"))
+            return _error(_FAILURE_HTTP_STATUS.get(code, 500), code,
+                          job_err.get("message", f"could not create the {what}"))
         source = (data["Result"] or {}).get("Source")
         return jsonify(_envelope(data, "Bite ready: the article is short enough to use as it is."
-                                 if source == "original" else "Bite ready.")), 200
+                                 if source == "original" else f"{what} ready.")), 200
     if job.status == "succeeded":
         return jsonify(_envelope(data, "Bite ready: the article is short enough to use as it is.")), 200
-    msg = "Job queued." if created else "A job for this content is already in progress."
+    msg = ("Job queued." if created else "A job for this content is already in progress." if what == "Bite"
+           else f"A {what.lower()} job for this content is already in progress.")
     return jsonify(_envelope(data, msg)), 202
+
+
+@bp.get("/v1/bite/languages")
+def languages():
+    """The languages a Bite can be translated into (POST /v1/bite/translate), for a picker."""
+    rows = catalog()
+    return jsonify(_envelope(rows, f"{len(rows)} languages.")), 200
+
+
+@bp.post("/v1/bite/translate")
+def translate_bite():
+    """A finished Bite - the author's, after any edits - translated into the language the user
+    picks. A job like a Bite: 202 and the stream, or `"Wait": true`. See app/translate.py."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error(400, "invalid_json", "the request body must be a JSON object")
+    settings = _svc().settings
+    target = find(body.get("TargetLanguage")) if isinstance(body.get("TargetLanguage"), str) else None
+    if target is None:
+        return _error(400, "invalid_field", "TargetLanguage must be one of "
+                      + ", ".join(LANGUAGES), field="TargetLanguage")
+    source = None
+    if body.get("SourceLanguage") not in (None, ""):
+        source = find(body["SourceLanguage"]) if isinstance(body["SourceLanguage"], str) else None
+        if source is None:
+            return _error(400, "invalid_field", "SourceLanguage must be one of "
+                          + ", ".join(LANGUAGES) + ", or left out", field="SourceLanguage")
+    summary = body.get("Summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return _error(400, "invalid_field", "Summary is required and must be a non-empty string", field="Summary")
+    if length(summary) > settings.limits.max_chars:
+        return _error(400, "invalid_field", f"Summary is over the Bite limit of {settings.limits.max_chars} "
+                      "characters: only a Bite can be translated", field="Summary")
+    headline = body.get("Headline") or ""
+    if not isinstance(headline, str) or len(headline) > MAX_TITLE_CHARS:
+        return _error(400, "invalid_field", f"Headline must be a string of at most {MAX_TITLE_CHARS} characters",
+                      field="Headline")
+    hashtags = body.get("Hashtags") or []
+    if (not isinstance(hashtags, list) or len(hashtags) > MAX_HASHTAGS
+            or not all(isinstance(t, str) and 0 < len(t.strip()) <= HASHTAG_MAX_CHARS + 1 for t in hashtags)):
+        return _error(400, "invalid_field", f"Hashtags must be a list of at most {MAX_HASHTAGS} hashtags",
+                      field="Hashtags")
+    source_type = body.get("SourceType") or "article"
+    if source_type not in settings.source_types:
+        return _error(400, "invalid_field", f"SourceType must be one of {', '.join(settings.source_types)}",
+                      field="SourceType")
+    content_id = body.get("ContentId")
+    if content_id is not None:
+        if isinstance(content_id, bool) or not isinstance(content_id, (str, int)):
+            return _error(400, "invalid_field", "ContentId must be a string or an integer", field="ContentId")
+        content_id = str(content_id).strip()[:MAX_CONTENT_ID_CHARS] or None
+    own = source.code if source else resolve(None, summary).code
+    if own == target.code:
+        return _error(422, "same_language", f"the Bite is already in {target.name}")
+    req = TranslateRequest(headline=headline.strip(), summary=summary.strip(), target=target.code,
+                           hashtags=tuple(t.strip() for t in hashtags), source=source.code if source else None,
+                           source_type=source_type, content_id=content_id)
+    return _queue(req, "Translation")
 
 
 def _job_or_404(job_id: str):

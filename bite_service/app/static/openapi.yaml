@@ -27,6 +27,8 @@ servers:
 tags:
   - name: Bites
     description: Create a Bite and follow it
+  - name: Translation
+    description: Translate a finished Bite into another language, on request
   - name: Length rule
   - name: Health
 
@@ -115,6 +117,7 @@ paths:
                 Message: Bite ready.
                 Data:
                   JobId: 9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50
+                  Kind: bite
                   Status: succeeded
                   Position: null
                   EstimatedWaitSec: null
@@ -123,29 +126,40 @@ paths:
                   Format: brief
                   Advanced: false
                   IncludeFacts: []
+                  TargetLanguage: null
                   Partial: {Headline: "", Summary: ""}
                   Result:
-                    Headline: GreenPack opens second Pune plant with 120 jobs
+                    Headline: GreenPack opens second plant in Pune
+                    HeadlineSource: author
                     Summary: GreenPack Industries, started in 2019 in a Bhosari shed with 6 people, opened its second plant in Chakan, Pune, this March. It employs 120 people and makes 4.5 tonnes of compostable food packaging a day from sugarcane bagasse. After the 2022 single-use plastic ban, orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26. The plant was funded with a Rs 9 crore SIDBI loan and profits, without giving up equity. Next the company plans exports to Kenya and the UAE, and meets food retail buyers at PackExpo Mumbai, stall B-14.
                     Source: model
                     CharCount: 432
-                    HeadlineCharCount: 40
+                    HeadlineCharCount: 31
                     CountRule: word_chars
                     MaxChars: 750
                     HeadlineMaxChars: 80
                     ReadTimeSec: 30
                     Script: latin
                     Language: en
+                    LanguageName: English
                     Attempts: 1
                     Cut: none
                     InputTruncated: false
                     Warnings: []
                     Model: BONC B&G AI
-                    PromptVersion: bite-summary-v13
+                    PromptVersion: bite-summary-v17
                     Timing: {TtftMs: 21000, TotalMs: 72000, PromptTokens: 1100, CompletionTokens: 180}
                     Format: brief
                     Hashtags: ["#GreenPack", "#CompostablePackaging", "#Pune", "#PackExpoMumbai"]
                     KeyTerms: [GreenPack Industries, compostable packaging, Pune, SIDBI, PackExpo Mumbai]
+                    SuggestedHashtags:
+                      - {Hashtag: "#GreenPackIndustries", Language: en}
+                      - {Hashtag: "#CompostablePackaging", Language: en}
+                      - {Hashtag: "#Pune", Language: en}
+                      - {Hashtag: "#SIDBI", Language: en}
+                      - {Hashtag: "#PackExpoMumbai", Language: en}
+                      - {Hashtag: "#कम्पोस्टेबलपैकेजिंग", Language: hi}
+                      - {Hashtag: "#पुणे", Language: hi}
                     Advanced: false
                     Facts: []
                   Error: null
@@ -164,6 +178,7 @@ paths:
                 Message: Job queued.
                 Data:
                   JobId: 9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50
+                  Kind: bite
                   Status: queued
                   Position: 2
                   EstimatedWaitSec: 120
@@ -172,6 +187,7 @@ paths:
                   Format: brief
                   Advanced: false
                   IncludeFacts: []
+                  TargetLanguage: null
                   Partial: {Headline: "", Summary: ""}
                   Result: null
                   Error: null
@@ -265,7 +281,7 @@ paths:
         | `fact` | `{"Text": "..."}` | Advanced Bite only: one fact found |
         | `headline` | `{"Delta": "Green"}` | append to the headline |
         | `summary` | `{"Delta": "Pack opened"}` | append to the summary |
-        | `reset` | `{"Attempt": 2, "Reason": "too_long"}` | clear both fields: it is written again (`too_long`, `too_short`, `missing_facts`, `wrong_language`, `repeated_points`, `invalid_output`) |
+        | `reset` | `{"Attempt": 2, "Reason": "too_long"}` | clear both fields: it is written again (`too_long`, `too_short`, `missing_facts`, `wrong_language`, `translating`, `repeated_points`, `invalid_output`) |
         | `done` | `{"Result": {...}}` | **replace** the streamed text with the Result |
         | `failed` | `{"code": "timeout", "message": "..."}` | offer manual writing |
         | `cancelled` | `{"code": "cancelled", ...}` | |
@@ -314,6 +330,131 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/JobNotFound"}
+
+  /v1/bite/translate:
+    post:
+      tags: [Translation]
+      summary: Translate a Bite
+      description: |
+        A finished Bite - the author's, after any edits, or the one a reader is looking at -
+        translated into the language the user picks (`GET /v1/bite/languages`). A Bite is always
+        written in its article's own language; translating it is this separate request.
+
+        It is a job in the same queue as Bites (one model): `202` with the job, followed with
+        `GET /v1/bite/jobs/{id}` or its stream (`headline` / `summary` deltas, `reset`, `done`),
+        or `"Wait": true` for `200` with the translation. The translation keeps the Bite's
+        structure (the same bullet points), its names and figures, and the Bite limits.
+        Warnings: `number_not_in_source` (a figure the original does not have),
+        `number_left_out` (a figure of the original that is missing), `script_mismatch` /
+        `language_mismatch` (still not in the language asked for), `summary_cut`.
+      operationId: translateBite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TranslateBite"}
+            examples:
+              to_hindi:
+                summary: An English Bite into Hindi, wait for the result
+                value:
+                  Headline: GreenPack opens second Pune plant with 120 jobs
+                  Summary: |-
+                    • GreenPack Industries opened its second plant in Chakan, Pune, this March.
+                    • It employs 120 people and makes 4.5 tonnes of compostable packaging a day.
+                    • Orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26.
+                  Hashtags: ["#GreenPack", "#Pune"]
+                  TargetLanguage: hi
+                  ContentId: "1042"
+                  Wait: true
+              to_english:
+                summary: A Tamil Bite into English
+                value:
+                  Headline: மதுரை மல்லிகை துபாய் மற்றும் சிங்கப்பூருக்கு
+                  Summary: 2018-ல் 12 விவசாயிகளுடன் தொடங்கிய மீனாட்சி ஃப்ளவர்ஸ், இன்று 1,150 விவசாயிகளை இணைத்துள்ளது. வாரத்திற்கு 5 முறை துபாய், சிங்கப்பூர், மலேசியா, லண்டனுக்கு ஏற்றுமதி செய்கிறது.
+                  TargetLanguage: en
+                  Wait: true
+      responses:
+        "200":
+          description: The translation is ready (`Wait`).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+              example:
+                Success: true
+                Message: Translation ready.
+                Data:
+                  JobId: 3b7d0c51a2e94f6c9d8e1f2a3b4c5d6e
+                  Kind: translate
+                  Status: succeeded
+                  TargetLanguage: hi
+                  Result:
+                    Headline: GreenPack का पुणे में दूसरा प्लांट, 120 नौकरियाँ
+                    Summary: |-
+                      • GreenPack Industries ने इस मार्च पुणे के चाकण में अपना दूसरा प्लांट खोला।
+                      • इसमें 120 लोग काम करते हैं और रोज़ 4.5 टन कम्पोस्टेबल पैकेजिंग बनती है।
+                      • ऑर्डर FY24 में 2.1 करोड़ रुपये से बढ़कर FY26 में 6.8 करोड़ रुपये हो गए।
+                    Hashtags: ["#ग्रीनपैक", "#पुणे"]
+                    Language: hi
+                    LanguageName: Hindi
+                    SourceLanguage: en
+                    SourceLanguageName: English
+                    Format: highlights
+                    Warnings: []
+                    Model: BONC B&G AI
+                    PromptVersion: bite-summary-v17
+        "202":
+          description: Queued. Follow `StreamUrl`, or poll `GET /v1/bite/jobs/{id}`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422":
+          description: "`same_language`: the Bite is already in that language. With `Wait`, also `invalid_output` / `empty_summary`."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+              example:
+                Success: false
+                Message: the Bite is already in Hindi
+                Data: {code: same_language, message: the Bite is already in Hindi}
+        "503":
+          description: "`queue_full` (see `Retry-After`) or `unavailable` (`Wait` only)."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "504":
+          description: "`timeout` (`Wait` only): `Data.JobId` says where the job is."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+
+  /v1/bite/languages:
+    get:
+      tags: [Translation]
+      summary: Languages a Bite can be translated into
+      operationId: listLanguages
+      responses:
+        "200":
+          description: "`Code` is what `TargetLanguage` takes; `Native` is the name to show in the picker."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      Data:
+                        type: array
+                        items: {$ref: "#/components/schemas/LanguageOption"}
+              example:
+                Success: true
+                Message: 13 languages.
+                Data:
+                  - {Code: en, Name: English, Native: English, Script: latin}
+                  - {Code: hi, Name: Hindi, Native: हिन्दी, Script: devanagari}
+                  - {Code: hi-Latn, Name: Hinglish, Native: Hinglish, Script: latin}
+                  - {Code: ta, Name: Tamil, Native: தமிழ், Script: tamil}
 
   /v1/bite/measure:
     post:
@@ -397,7 +538,7 @@ paths:
                   status: ready
                   model_server: ok
                   model: BONC B&G AI
-                  prompt_version: bite-summary-v13
+                  prompt_version: bite-summary-v17
                   limits: {max_chars: 750, target_chars: 700, min_chars: 550, headline_max_chars: 80, count_rule: word_chars}
                   queue: {Waiting: 0, Running: false, MaxWaiting: 20, AverageJobSec: 60.0}
                   service_auth: open
@@ -474,7 +615,10 @@ components:
           type: string
           maxLength: 100000
           description: The article body as stored, HTML or plain text. `ArticleContent` or `Content` are accepted as the same field when `Body` is absent.
-        Title: {type: string, maxLength: 1000}
+        Title:
+          type: string
+          maxLength: 1000
+          description: "The article's title. When given, it IS the Bite's headline, as the author wrote it: the model does not write one (cut at a word with a `headline_cut` warning only if it is over 80 characters). Leave it empty to have the model write the headline."
         BodyFormat:
           type: string
           enum: [auto, html, text]
@@ -510,6 +654,7 @@ components:
       type: object
       properties:
         JobId: {type: string}
+        Kind: {type: string, enum: [bite, translate], description: "`bite` (POST /v1/bite/jobs) or `translate` (POST /v1/bite/translate)."}
         Status: {type: string, enum: [queued, running, succeeded, failed, cancelled]}
         Position: {type: integer, nullable: true, description: "0 while running, 1+ in the queue, null when finished."}
         EstimatedWaitSec: {type: integer, nullable: true}
@@ -518,6 +663,7 @@ components:
         Format: {type: string}
         Advanced: {type: boolean}
         IncludeFacts: {type: array, items: {type: string}}
+        TargetLanguage: {type: string, nullable: true, description: "A translation: the language asked for."}
         Partial:
           type: object
           description: What the model has written so far (cleared on a `reset`).
@@ -525,8 +671,9 @@ components:
             Headline: {type: string}
             Summary: {type: string}
         Result:
-          allOf: [{$ref: "#/components/schemas/Result"}]
+          description: "The Bite (`Kind: bite`) or the translation (`Kind: translate`), once succeeded."
           nullable: true
+          oneOf: [{$ref: "#/components/schemas/Result"}, {$ref: "#/components/schemas/Translation"}]
         Error:
           allOf: [{$ref: "#/components/schemas/Error"}]
           nullable: true
@@ -547,7 +694,11 @@ components:
       type: object
       description: The finished Bite - a draft for the author's preview, never published without the author confirming.
       properties:
-        Headline: {type: string, description: At most 80 characters.}
+        Headline: {type: string, description: "At most 80 characters. The article's Title when one was sent (see HeadlineSource)."}
+        HeadlineSource:
+          type: string
+          enum: [author, model, text]
+          description: "`author`: the request's Title, used as it is. `model`: written by the model (no Title was sent). `text`: no Title and no model, so the start of the article's own text."
         Summary: {type: string, description: "At most 750 characters (spaces not counted). Bullet points start with `• `, one per line."}
         Source: {type: string, enum: [model, original], description: "`original`: the article was short enough to use as it is."}
         CharCount: {type: integer}
@@ -562,7 +713,11 @@ components:
         Language:
           type: string
           nullable: true
-          description: The Bite's language - always its article's - e.g. `en`, `hi`, `hi-Latn` (Hinglish), `mr`, `ta`, `bn`, `ur`; null when it could not be told.
+          description: "The Bite's language - always its article's - as a code: `en`, `hi`, `hi-Latn` (Hinglish), `mr`, `ta`, `bn`, `ur`, ... or an ISO 639 code (`fr`) for a language outside that list. The service detects it and the model names it (the service's own detection wins where it can tell). Null when it could not be told."
+        LanguageName:
+          type: string
+          nullable: true
+          description: 'The language''s name in English, for display next to the hashtags and location: "Hindi", "Hinglish", "Tamil", "French". Can be set when Language is null (a language the model named that has no code here).'
         Attempts: {type: integer, description: Model calls it took (retries included).}
         Cut: {type: string, enum: [none, point, sentence, word, hard]}
         InputTruncated: {type: boolean, description: "The article was long; the model saw its start, headings and last paragraph."}
@@ -585,6 +740,14 @@ components:
           items: {type: string}
           description: '0-5 suggested "#Tag"s, in the article''s language. Not counted in the 750.'
         KeyTerms: {type: array, items: {type: string}, maxItems: 8}
+        SuggestedHashtags:
+          type: array
+          description: "Hashtags to offer the author as one-tap suggestions, besides `Hashtags`, in more than one language: the key terms in the Bite's own language first, then translated into English and Hindi (whichever is not the Bite's language). A name kept as written appears once. Not counted in the 750. Can be only the first part (the translation is an extra, short model call) or empty."
+          items:
+            type: object
+            properties:
+              Hashtag: {type: string, example: "#AutonomousAgents"}
+              Language: {type: string, nullable: true, description: "The language code of this tag (`en`, `hi`, the Bite's own)."}
         Advanced: {type: boolean}
         Facts:
           type: array
@@ -596,13 +759,62 @@ components:
               Used: {type: boolean, description: The Bite carries it.}
               Asked: {type: boolean, description: The author asked for it (IncludeFacts).}
 
+    TranslateBite:
+      type: object
+      required: [Summary, TargetLanguage]
+      properties:
+        Headline: {type: string, maxLength: 1000}
+        Summary: {type: string, description: "The Bite's text, at most 750 characters (the Bite limit). Bullet points start with `• `, one per line, and stay bullet points."}
+        Hashtags: {type: array, maxItems: 5, items: {type: string}, description: "Translated too, when given."}
+        TargetLanguage: {type: string, description: "A `Code` from `GET /v1/bite/languages` (or its English name): `en`, `hi`, `hi-Latn`, `mr`, `bn`, `gu`, `pa`, `or`, `ta`, `te`, `kn`, `ml`, `ur`."}
+        SourceLanguage: {type: string, description: "The Bite's language, if you know it (`Result.Language`). Detected otherwise."}
+        ContentId:
+          oneOf: [{type: string, maxLength: 128}, {type: integer}]
+          description: "The Bite's id: a second request for the same Bite, text and language while one is running returns that job."
+        SourceType: {type: string, enum: [article, network_article, post, group_post], default: article}
+        Wait: {type: boolean, default: false}
+
+    Translation:
+      type: object
+      description: A translated Bite. Like a Bite, a draft to show before it is used.
+      properties:
+        Headline: {type: string}
+        Summary: {type: string}
+        Hashtags: {type: array, items: {type: string}}
+        Language: {type: string, description: The language translated into (its code).}
+        LanguageName: {type: string}
+        SourceLanguage: {type: string, nullable: true}
+        SourceLanguageName: {type: string, nullable: true}
+        CharCount: {type: integer}
+        HeadlineCharCount: {type: integer}
+        CountRule: {type: string}
+        MaxChars: {type: integer}
+        HeadlineMaxChars: {type: integer}
+        ReadTimeSec: {type: integer}
+        Script: {type: string}
+        Attempts: {type: integer}
+        Cut: {type: string, enum: [none, point, sentence, word, hard]}
+        Format: {type: string, description: "The structure kept: brief, highlights, brief_highlights or highlights_takeaway."}
+        Warnings: {type: array, items: {$ref: "#/components/schemas/Warning"}}
+        Model: {type: string}
+        PromptVersion: {type: string}
+        Timing: {type: object, additionalProperties: true}
+
+    LanguageOption:
+      type: object
+      properties:
+        Code: {type: string}
+        Name: {type: string}
+        Native: {type: string}
+        Script: {type: string}
+
     Warning:
       type: object
       description: Advisory - never blocks publishing.
       properties:
         Code:
           type: string
-          enum: [number_not_in_source, script_mismatch, language_mismatch, summary_cut, model_stopped_early, input_truncated, facts_left_out]
+          enum: [number_not_in_source, number_left_out, script_mismatch, language_mismatch, summary_cut, headline_cut, model_stopped_early, input_truncated, facts_left_out]
         Values: {type: array, items: {type: string}}
 
     Measurement:

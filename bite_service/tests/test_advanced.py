@@ -39,7 +39,7 @@ def make(answers, **retries):
 
 
 def advanced(fmt="brief", body=BODY):
-    return Article(title="Pune Pumps pilot", body=body, format=fmt, advanced=True)
+    return Article(title="", body=body, format=fmt, advanced=True)
 
 
 # -- the checks ---------------------------------------------------------------------------

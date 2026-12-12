@@ -310,6 +310,11 @@ button { cursor: pointer; }
 .cb-trim-notice { display: flex; align-items: flex-start; gap: 8px; padding: 11px 14px; border-radius: 12px; background: #fff8e6; border: 1px solid #f7d996; color: #92400e; font-size: 13.5px; line-height: 1.45; font-weight: 600; }
 .cb-location-box { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--line-strong); border-radius: 14px; padding: 11px 14px; }
 .cb-loc-input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 14.5px; }
+.cb-lang-select { cursor: pointer; appearance: auto; }
+.cb-translate-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.cb-translate-row .select { max-width: 220px; }
+#cbTranslateStatus { margin-top: 10px; }
+#cbTranslateStatus .checks { margin: 8px 0 0; }
 .cb-loc-arrow { font-size: 20px; color: #9ca3af; }
 .cb-post-bar { position: sticky; bottom: 0; padding-top: 8px; background: linear-gradient(180deg, transparent 0%, #f3f6fb 25%); display: flex; gap: 10px; align-items: center; }
 .cb-regen-btn { border-radius: 999px; padding: 13px 18px; font-size: 15px; font-weight: 700; white-space: nowrap; background: #fff; }
@@ -663,6 +668,12 @@ button { cursor: pointer; }
 .cmeta { display: flex; justify-content: space-between; margin: 12px 0; font-size: 12px; color: var(--card-muted); }
 .creadfull { width: 100%; background: transparent; color: var(--card-ink); border: 1.5px solid var(--card-line); border-radius: 12px; padding: 10px; font-weight: 700; transition: all .15s; }
 .creadfull:hover { border-color: var(--bite); background: rgba(245,179,1,0.06); }
+/* Story viewer: a reader translates the Bite (POST /v1/bite/translate) */
+.ctranslate { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 12.5px; color: var(--card-muted); }
+.ctranslate select { background: rgba(255,255,255,.08); color: inherit; border: 1px solid var(--card-line); border-radius: 999px; padding: 5px 10px; font-size: 12.5px; max-width: 200px; }
+.ctranslate select option { color: #111; }
+.ctranslate button { background: rgba(255,255,255,.1); color: #fff; border: 1px solid var(--card-line); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ctranslate button:disabled { opacity: .6; cursor: progress; }
 .cactions { display: flex; align-items: center; gap: 18px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--card-line); font-size: 13px; color: var(--card-muted); }
 .cactions button { background: none; border: 0; padding: 0; color: inherit; display: flex; align-items: center; gap: 5px; }
 .cactions button:hover { color: #fff; }
@@ -863,3 +874,11 @@ details[open] .advanced-chevron { transform: rotate(180deg); }
   .viewer .viewer-center { height: 100%; } .viewer .viewer-hints { display: none; }
   .admin-metrics-grid { grid-template-columns: 1fr; }
 }
+
+/* Step 1 hints under a field: who writes the title, which language the Bite is in */
+.cb-field-hint { display: block; margin-top: 4px; font-size: 12px; line-height: 1.35; }
+#cbBiteLanguage { width: 100%; max-width: 320px; }
+
+/* Suggested tags, a row per language (Result.SuggestedHashtags) */
+.terms .term-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.terms .term-lang { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-right: 2px; min-width: 0; }

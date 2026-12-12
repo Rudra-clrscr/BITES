@@ -217,9 +217,88 @@ def test_an_english_article_in_english_is_not_retried():
     assert not any(w["Code"] == "language_mismatch" for w in r.Warnings)
 
 
-def test_a_script_mismatch_is_still_fixed_as_a_follow_up():
+def test_a_script_mismatch_starts_again_from_the_article():
     english = answer("New plant", "We opened a plant in Coimbatore in 2016 with 6 looms.")
     tamil = answer("புதிய ஆலை", "2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் தொடங்கினோம்.")
     s, client = make([english, tamil])
     s.summarize(Article(title="", body=TAMIL))
-    assert client.calls[1][-2]["role"] == "assistant"         # the Tamil retry sees its answer
+    # Not a follow-up: the model would repeat the English it can see. The original request,
+    # with the reminder of the article's language added to it.
+    assert [m["role"] for m in client.calls[1]] == ["system", "user"]
+    assert client.calls[1][1]["content"].startswith(client.calls[0][1]["content"])
+    assert "IMPORTANT: this article is in Tamil" in client.calls[1][1]["content"]
+
+
+# -- a Hindi article full of English terms -----------------------------------------------------
+
+HINDI_TECH = ("वैश्विक टेक्नोलॉजी की दुनिया अब Generative AI से आगे बढ़कर Agentic AI के दौर में पहुँच गई है। "
+              "अब Autonomous Agents खुद काम पूरा करते हैं और Enterprise Databases से डेटा निकालते हैं। "
+              "भारत ने IndiaAI Mission के तहत 18,000 से ज़्यादा GPU जुटाए हैं। Custom ASIC चिप्स "
+              "40 प्रतिशत कम बिजली खर्च करती हैं। ") * 10
+
+
+def test_hindi_with_english_terms_is_hindi_not_mixed():
+    from app.textlen import written_in
+    assert script_of(HINDI_TECH) == "mixed"            # what is reported for the text
+    assert written_in(HINDI_TECH) == "devanagari"      # what its language is written in
+    assert detect(HINDI_TECH).code == "hi"
+    assert written_in("Agentic AI: Autonomous Agents now run workflows") == "latin"
+    assert written_in("Generative AI से आगे बढ़कर Agentic AI के दौर में") == "devanagari"
+
+
+def make_with_fallback(answers):
+    s, client = make(answers)
+    s.settings.retries.translate_fallback = 1
+    return s, client
+
+
+ENGLISH_BITE = answer("AI agents now run workflows",
+                      "Generative AI has moved on to Agentic AI: autonomous agents pull data from enterprise "
+                      "databases. India has pooled over 18,000 GPUs under the IndiaAI Mission.")
+
+
+def test_an_english_bite_of_a_hindi_article_is_retried_then_translated():
+    hindi = json.dumps({"headline": "AI एजेंट अब खुद काम करते हैं",
+                        "summary": "Generative AI अब Agentic AI बन गया है: Autonomous Agents Enterprise Databases "
+                                   "से डेटा निकालते हैं। भारत ने IndiaAI Mission के तहत 18,000 से ज़्यादा GPU जुटाए हैं।"})
+    s, client = make_with_fallback([ENGLISH_BITE, ENGLISH_BITE, hindi])
+    events = []
+    r = s.summarize(Article(title="", body=HINDI_TECH), on_event=lambda k, d: events.append((k, d)))
+    assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
+    assert ("reset", {"Attempt": 3, "Reason": "translating"}) in events
+    assert "Translate this Bite into Hindi" in client.calls[2][1]["content"]
+    assert r.Headline == "AI एजेंट अब खुद काम करते हैं" and r.Summary.startswith("Generative AI अब")
+    assert r.Language == "hi" and r.Attempts == 3
+    assert not [w for w in r.Warnings if w["Code"] in ("script_mismatch", "language_mismatch")]
+
+
+def test_only_an_english_headline_is_translated_and_the_summary_kept():
+    summary = ("Generative AI अब Agentic AI बन गया है: Autonomous Agents Enterprise Databases से डेटा "
+               "निकालते हैं। भारत ने IndiaAI Mission के तहत 18,000 से ज़्यादा GPU जुटाए हैं।")
+    mixed = answer("AI agents now run workflows", summary)
+    s, client = make_with_fallback([mixed, mixed, answer("AI एजेंट अब काम चलाते हैं", "AI एजेंट अब काम चलाते हैं")])
+    r = s.summarize(Article(title="", body=HINDI_TECH))
+    assert r.Headline == "AI एजेंट अब काम चलाते हैं" and r.Summary == summary
+    assert '"summary": "AI agents now run workflows"' in client.calls[2][1]["content"]   # the headline only
+
+
+def test_without_the_fallback_a_bite_still_in_english_is_flagged():
+    s, _ = make([ENGLISH_BITE, ENGLISH_BITE])
+    r = s.summarize(Article(title="", body=HINDI_TECH))
+    assert r.Summary.startswith("Generative AI has moved on")
+    assert {"Code": "script_mismatch", "Values": ["devanagari", "latin"]} in r.Warnings
+
+
+def test_the_fallback_translates_the_hashtags_too():
+    english = json.dumps({"headline": "AI agents now run workflows",
+                          "summary": "Generative AI has moved on to Agentic AI: autonomous agents pull data from "
+                                     "enterprise databases. India has pooled over 18,000 GPUs.",
+                          "key_terms": ["autonomous agents"], "hashtags": ["#AutonomousAgents", "#SovereignAI"]})
+    hindi = json.dumps({"headline": "AI एजेंट अब खुद काम करते हैं",
+                        "summary": "Generative AI अब Agentic AI बन गया है। भारत ने 18,000 से ज़्यादा GPU जुटाए हैं।",
+                        "hashtags": ["#स्वायत्तएजेंट", "#संप्रभुएआई"]})
+    s, client = make_with_fallback([english, english, hindi])
+    r = s.summarize(Article(title="", body=HINDI_TECH))
+    assert '"#AutonomousAgents"' in client.calls[2][1]["content"]      # sent with the Bite
+    # "#AutonomousAgents" is in the article as written; "#SovereignAI" is not, its translation is.
+    assert r.Hashtags[:3] == ["#AutonomousAgents", "#स्वायत्तएजेंट", "#संप्रभुएआई"]

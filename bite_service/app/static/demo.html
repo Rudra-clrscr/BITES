@@ -522,7 +522,7 @@ function handleBlock(block) {
       current.headline = ""; current.summary = ""; renderCard();
       attemptNote = ` (attempt ${data.Attempt}: ${data.Reason === "too_long" ? "the first one was too long"
         : data.Reason === "too_short" ? "the first one was too short"
-        : data.Reason === "missing_facts" ? "the first one left out figures" : data.Reason === "wrong_language" ? "the first one was in another language" : data.Reason === "repeated_points" ? "the first one repeated itself" : "the first one was not valid"})`;
+        : data.Reason === "missing_facts" ? "the first one left out figures" : data.Reason === "wrong_language" ? "the first one was in another language" : data.Reason === "translating" ? "it was still in another language, so it is being translated into the article's" : data.Reason === "repeated_points" ? "the first one repeated itself" : "the first one was not valid"})`;
       setStatus(data.Reason === "too_long"
         ? `Too long. Asking the model to shorten it (attempt ${data.Attempt}).`
         : data.Reason === "too_short"
@@ -627,7 +627,7 @@ function renderDetails(r) {
   const rows = [
     ["Source", r.Source === "original" ? "original text (no model)" : "model"],
     ["Characters", `${r.CharCount} / ${r.MaxChars} (headline ${r.HeadlineCharCount} / ${r.HeadlineMaxChars}) · rule ${r.CountRule}`],
-    ["Attempts", r.Attempts], ["Cut", r.Cut], ["Script", r.Script], ["Language", r.Language || "—"], ["Input truncated", r.InputTruncated ? "yes" : "no"],
+    ["Attempts", r.Attempts], ["Cut", r.Cut], ["Script", r.Script], ["Language", r.LanguageName ? `${r.LanguageName}${r.Language ? " (" + r.Language + ")" : ""}` : (r.Language || "—")], ["Input truncated", r.InputTruncated ? "yes" : "no"],
     ["Model", r.Model || "—"], ["Prompt", r.PromptVersion || "—"],
     ["Waited in line", r.Source === "original" ? "—" : `${(waited / 1000).toFixed(1)} s`],
     ["First token", t.TtftMs != null ? `${(t.TtftMs / 1000).toFixed(1)} s` : "—"],

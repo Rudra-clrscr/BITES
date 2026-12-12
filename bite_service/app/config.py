@@ -57,6 +57,16 @@ class Retries:
     facts: int = 1      # Advanced Bite: extra attempts when it misses figures or has wrong ones
     language: int = 1   # extra attempts when the Bite came back in another script than expected
     repeats: int = 1    # fresh attempts, with llm.loop_presence_penalty, when the points loop
+    translate_fallback: int = 1  # 1: a Bite still in another language after `language` is
+                                 # translated into its article's language; 0: flagged only
+
+
+@dataclass
+class SuggestSettings:
+    """Suggested hashtags in more languages than the Bite's own (Result.SuggestedHashtags): its
+    key terms translated, by one short model call after the Bite. Off (no languages) unless
+    settings.yaml names them."""
+    languages: tuple = ()   # codes of app/language.LANGUAGES, e.g. ("en", "hi")
 
 
 @dataclass
@@ -126,8 +136,12 @@ class Prompts:
     advanced: str = ""    # Advanced Bite: follows the format's instruction
     facts_fix: str = ""   # Advanced Bite: the retry when figures are missing or wrong
     include_facts: str = ""  # Advanced Bite: the facts the author asked to have in it
-    language_fix: str = ""   # the retry when the Bite is not in its article's script
-    language_restart: str = ""  # the fresh attempt when a Hinglish article's Bite is in English
+    language_restart: str = ""  # the fresh attempt when a Bite is not in its article's language
+    own_headline: str = ""      # the author wrote the title: the model writes no headline
+    terms_translate: str = ""   # key terms into other languages, for suggested hashtags
+    translate_system: str = ""  # translation of a Bite on request (POST /v1/bite/translate)
+    translate: str = ""
+    translate_fix: str = ""     # added when the translation came back in the wrong language
     # format id (app/formats.py) -> the instruction that follows the article
     formats: dict = field(default_factory=dict)
 
@@ -137,7 +151,8 @@ class Prompts:
 
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         missing = [k for k in ("version", "system", "shorten", "lengthen", "tags_only", "advanced",
-                                "facts_fix", "include_facts", "language_fix", "language_restart", "formats")
+                                "facts_fix", "include_facts", "language_restart",
+                                "own_headline", "terms_translate", "translate_system", "translate", "translate_fix", "formats")
                    if not raw.get(k)]
         if missing:
             raise ValueError(f"{path}: missing {', '.join(missing)}")
@@ -150,8 +165,11 @@ class Prompts:
         return cls(version=str(raw["version"]), system=raw["system"], shorten=raw["shorten"],
                    lengthen=raw["lengthen"], tags_only=raw["tags_only"],
                    advanced=raw["advanced"], facts_fix=raw["facts_fix"],
-                   include_facts=raw["include_facts"], language_fix=raw["language_fix"],
-                   language_restart=raw["language_restart"],
+                   include_facts=raw["include_facts"],
+                   language_restart=raw["language_restart"], own_headline=raw["own_headline"],
+                   terms_translate=raw["terms_translate"],
+                   translate_system=raw["translate_system"], translate=raw["translate"],
+                   translate_fix=raw["translate_fix"],
                    formats={k: str(v) for k, v in formats.items()})
 
 
@@ -164,6 +182,7 @@ class Settings:
     queue: QueueSettings = field(default_factory=QueueSettings)
     read_time: ReadTime = field(default_factory=ReadTime)
     advanced: AdvancedSettings = field(default_factory=AdvancedSettings)
+    suggest: SuggestSettings = field(default_factory=SuggestSettings)
     source_types: tuple[str, ...] = ("article", "network_article", "post", "group_post")
     prompt_file: Path = PROJECT_ROOT / "config" / "prompts" / "bite_summary.yaml"
     service_token: str | None = None
@@ -189,6 +208,7 @@ class Settings:
             queue=QueueSettings(**(raw.get("queue") or {})),
             read_time=ReadTime(**(raw.get("read_time") or {})),
             advanced=AdvancedSettings(**(raw.get("advanced") or {})),
+            suggest=SuggestSettings(languages=tuple((raw.get("suggest") or {}).get("languages") or ())),
             source_types=tuple(raw.get("source_types") or cls.source_types),
             prompt_file=prompt_file,
             service_token=os.environ.get("SERVICE_TOKEN") or None,
