@@ -31,6 +31,10 @@ tags:
     description: Translate a finished Bite into another language, on request
   - name: Length rule
   - name: Health
+  - name: Admin (demo only)
+    description: "Served only when the server runs with `DEMO_PAGE=1` (the /bonc Admin tab); `404` otherwise."
+  - name: Engagement mocks (demo only)
+    description: "Mocks of what the .NET server owns (login, likes, views, stats). Served only with `DEMO_PAGE=1`; `404` otherwise. Not part of the contract."
 
 paths:
   /v1/bite/jobs:
@@ -506,6 +510,322 @@ paths:
                   Ok: true
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+
+  /v1/bite/settings:
+    get:
+      tags: ["Admin (demo only)"]
+      summary: Current Bite settings (limits, formats, read time, queue, model)
+      operationId: getSettings
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+    post:
+      tags: ["Admin (demo only)"]
+      summary: Change Bite settings at runtime (not saved; a restart resets them)
+      operationId: updateSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      description: "Sections `limits`, `read_time`, `queue`, `llm`; every field is range-checked first, a refused request changes nothing. Answers with the new settings."
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/bite/admin/logs:
+    get:
+      tags: ["Admin (demo only)"]
+      summary: Recent job history
+      operationId: adminLogs
+      parameters:
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/bite/admin/bites/{bite_id}:
+    delete:
+      tags: ["Admin (demo only)"]
+      summary: Delete a Bite (admin)
+      operationId: deleteBite
+      parameters:
+        - {name: bite_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/auth/login:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Log in / "Login as"
+      operationId: userLogin
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/userService/login:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Log in (alias of /v1/auth/login)
+      operationId: userLoginAlias
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/auth/users:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Available users
+      operationId: userList
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/userService/users:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Available users (alias)
+      operationId: userListAlias
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/auth/me:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Current user
+      operationId: userMe
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/userService/me:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Current user (alias)
+      operationId: userMeAlias
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/bite/{article_id}/like:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Toggle like on a Bite
+      operationId: biteLike
+      parameters:
+        - {name: article_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/Bite/like/{article_id}:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Toggle like (alias)
+      operationId: biteLikeAlias
+      parameters:
+        - {name: article_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/Article/like/{article_id}:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Toggle like on an article (alias)
+      operationId: articleLikeAlias
+      parameters:
+        - {name: article_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/Post/togglePostLike:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Toggle like on a post (`postId` in query or body)
+      operationId: togglePostLike
+      parameters:
+        - {name: postId, in: query, required: false, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/bite/{bite_id}/view:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Record a view
+      operationId: biteView
+      parameters:
+        - {name: bite_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/Bite/view/{bite_id}:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Record a view (alias)
+      operationId: biteViewAlias
+      parameters:
+        - {name: bite_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/Article/view/{bite_id}:
+    post:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Record a view on an article (alias)
+      operationId: articleViewAlias
+      parameters:
+        - {name: bite_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/bite/stats:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Engagement stats for all Bites
+      operationId: getAllStats
+      parameters:
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/Bite/stats:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Engagement stats for all Bites (alias)
+      operationId: getAllStatsAlias
+      parameters:
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /v1/bite/{target_id}/stats:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Engagement stats for one Bite
+      operationId: getStats
+      parameters:
+        - {name: target_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
+  /api/Bite/stats/{target_id}:
+    get:
+      tags: ["Engagement mocks (demo only)"]
+      summary: Engagement stats for one Bite (alias)
+      operationId: getStatsAlias
+      parameters:
+        - {name: target_id, in: path, required: true, schema: {type: string}}
+        - {name: userId, in: query, required: false, schema: {type: string}}
+      responses:
+        "200":
+          description: OK (the usual `Success` / `Message` / `Data` envelope).
+        "404":
+          description: Not served - the server is not running with `DEMO_PAGE=1`.
+
 
   /health:
     get:
