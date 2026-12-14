@@ -7,7 +7,7 @@ here yet. This repo is only the AI/ML part. The .NET backend and the mobile app 
 owned by other teams.
 
 ```
-.NET server ──POST /v1/bite/jobs──► bite_service (Flask) ──► Ollama (BONC B&G AI, CPU)
+.NET server ──POST /v1/bite/summary──► bite_service (Flask) ──► Ollama (BONC B&G AI, CPU)
      ▲                                   │  queue · prompt · JSON schema · 750 check
      └────────── SSE: queue/headline/summary/done ◄┘     (both in Docker on the model VPS)
 ```

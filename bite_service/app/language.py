@@ -32,6 +32,10 @@ class Language:
         """How a prompt names it: "Tamil, written in Tamil script"."""
         if self.code == "hi-Latn":
             return "Hinglish (Hindi written in Latin letters, the way the article does)"
+        if self.code == "ja":
+            return "Japanese, written in kanji and kana"
+        if self.code == "zh":
+            return "Chinese, written in Han script"
         if self.script == "latin":
             return self.name
         return f"{self.name}, written in {SCRIPT_NAMES[self.script]} script"
@@ -51,11 +55,22 @@ LANGUAGES: dict[str, Language] = {lang.code: lang for lang in [
     Language("kn", "Kannada", "ಕನ್ನಡ", "kannada"),
     Language("ml", "Malayalam", "മലയാളം", "malayalam"),
     Language("ur", "Urdu", "اردو", "arabic"),
+    Language("es", "Spanish", "Español", "latin"),
+    Language("fr", "French", "Français", "latin"),
+    Language("de", "German", "Deutsch", "latin"),
+    Language("nl", "Dutch", "Nederlands", "latin"),
+    Language("da", "Danish", "Dansk", "latin"),
+    Language("it", "Italian", "Italiano", "latin"),
+    Language("af", "Afrikaans", "Afrikaans", "latin"),
+    Language("ja", "Japanese", "日本語", "cjk"),
+    Language("ko", "Korean", "한국어", "hangul"),
+    Language("zh", "Chinese", "中文", "cjk"),
+    Language("ar", "Arabic", "العربية", "arabic"),
 ]}
 
 # Scripts only one language in LANGUAGES is written in.
 _BY_SCRIPT = {"bengali": "bn", "gujarati": "gu", "gurmukhi": "pa", "oriya": "or", "tamil": "ta",
-              "telugu": "te", "kannada": "kn", "malayalam": "ml"}
+              "telugu": "te", "kannada": "kn", "malayalam": "ml", "hangul": "ko"}
 
 # Frequent function words, for the guesses inside a script. Whole words only.
 _HINDI = frozenset("है हैं और का की के में से को ने था थे थी भी नहीं यह वह लिए पर".split())
@@ -63,8 +78,24 @@ _MARATHI = frozenset("आहे आहेत आणि च्या मध्य
 _ENGLISH = frozenset("the and of to in is are was were for with on that this from by at our we".split())
 _HINGLISH = frozenset("hai hain ka ki ke mein ne aur se ko kar tha thi nahi bhi hum humne "
                       "apne liye raha rahe gaya diya kiya".split())
+# Words in other supported Latin languages that are not English/Hinglish, so shared short words
+# ("in", "on", "is", "we", "for") do not misclassify German/Dutch/French/etc. as English.
+_OTHER_LATIN = frozenset(
+    "en un une dans pour avec sont nous vous cette été être avoir mais très "
+    "una pero más sobre entre también desde está están tiene tienen "
+    "und das ein eine einer einen einem mit für auf von zu sind nicht auch über bei aus nach wird werden haben hatte durch sich wir "
+    "het een voor zijn worden ook maar door uit bij naar deze hebben heeft aan werd niet hun "
+    "og det på ved fra eller ikke blev "
+    "il gli che sono della delle dei nel nella sul anche più hanno stato stata questo questa "
+    "vir nie hulle deur hierdie".split()
+)
 _URDU_LETTERS = frozenset("ٹڈڑںےھہ")
+_ARABIC = frozenset("في على إلى أن هذا هذه التي الذي مع عن هو هي كما أو بين قد تم لقد إن".split())
 _WORDS = regex.compile(r"[\p{L}\p{M}]+")
+
+
+def _has_kana(text: str) -> bool:
+    return any(0x3040 <= ord(ch) <= 0x30FF for ch in text)
 
 
 def detect(text: str) -> Language | None:
@@ -73,8 +104,15 @@ def detect(text: str) -> Language | None:
     script = written_in(text)
     if script in _BY_SCRIPT:
         return LANGUAGES[_BY_SCRIPT[script]]
+    if script == "cjk":
+        return LANGUAGES["ja" if _has_kana(text) else "zh"]
     if script == "arabic":
-        return LANGUAGES["ur"] if any(ch in _URDU_LETTERS for ch in text) else None
+        if any(ch in _URDU_LETTERS for ch in text):
+            return LANGUAGES["ur"]
+        words = [w.casefold() for w in _WORDS.findall(text)]
+        if "ة" in text or any(w in _ARABIC for w in words):
+            return LANGUAGES["ar"]
+        return None
     if script not in ("devanagari", "latin"):
         return None
     words = [w.casefold() for w in _WORDS.findall(text)]
@@ -84,7 +122,8 @@ def detect(text: str) -> Language | None:
     en, hing = sum(w in _ENGLISH for w in words), sum(w in _HINGLISH for w in words)
     if hing >= 2 and hing >= 0.6 * en:
         return LANGUAGES["hi-Latn"]
-    return LANGUAGES["en"] if en else None
+    other = sum(w in _OTHER_LATIN for w in words)
+    return LANGUAGES["en"] if en and en > other else None
 
 
 def reads_as_english(text: str) -> bool:
@@ -119,17 +158,15 @@ def wrong_language(lang: Language | None, script: str, text: str) -> str | None:
 # Languages outside LANGUAGES that the MODEL may name for an article (resolve): their code, so a
 # result can carry one. Not translation targets.
 _OTHER_CODES = {
-    "arabic": "ar", "assamese": "as", "chinese": "zh", "dutch": "nl", "french": "fr", "german": "de",
-    "indonesian": "id", "italian": "it", "japanese": "ja", "kashmiri": "ks", "konkani": "kok",
-    "korean": "ko", "maithili": "mai", "malay": "ms", "nepali": "ne", "persian": "fa",
-    "portuguese": "pt", "russian": "ru", "sanskrit": "sa", "sindhi": "sd", "sinhala": "si",
-    "spanish": "es", "swahili": "sw", "thai": "th", "turkish": "tr", "vietnamese": "vi",
+    "assamese": "as", "indonesian": "id", "kashmiri": "ks", "konkani": "kok", "maithili": "mai",
+    "malay": "ms", "nepali": "ne", "persian": "fa", "portuguese": "pt", "russian": "ru",
+    "sanskrit": "sa", "sindhi": "sd", "sinhala": "si", "swahili": "sw", "thai": "th",
+    "turkish": "tr", "vietnamese": "vi",
 }
-# The same languages by their own names, as the model sometimes writes them ("francais").
-_OTHER_ALIASES = {"francais": "french", "français": "french", "espanol": "spanish", "español": "spanish",
-                  "deutsch": "german", "portugues": "portuguese", "português": "portuguese",
-                  "italiano": "italian", "nederlands": "dutch", "bahasa indonesia": "indonesian",
-                  "farsi": "persian", "nepali bhasa": "nepali"}
+# The same languages by their own names, as the model sometimes writes them ("portugues").
+_OTHER_ALIASES = {"portugues": "portuguese", "português": "portuguese",
+                  "bahasa indonesia": "indonesian", "farsi": "persian", "nepali bhasa": "nepali"}
+_ALIASES = {"francais": "fr", "espanol": "es"}
 _NAME = regex.compile(r"^[\p{L}][\p{L} ()'-]{0,39}$")
 
 
@@ -145,6 +182,8 @@ def find(value: str | None) -> Language | None:
     key = " ".join((value or "").split()).casefold()
     if not key:
         return None
+    if key in _ALIASES:
+        return LANGUAGES[_ALIASES[key]]
     for lang in LANGUAGES.values():
         if key in (lang.code.casefold(), lang.name.casefold(), lang.native.casefold()):
             return lang
@@ -154,7 +193,7 @@ def find(value: str | None) -> Language | None:
 def resolve(model_name: str | None, text: str) -> Detected:
     """The language of `text`, from the service's own detection (`detect`) and the language the
     model named for it. Detection wins when it can tell: it is certain where a 2B model's guess
-    is not. The model's name fills in what detection cannot tell (French, Arabic, a Latin
+    is not. The model's name fills in what detection cannot tell (French, Spanish, a Latin
     article that is neither English nor Hinglish), but never against the script: a Tamil-script
     article is not "Hindi", whatever the model says."""
     own = detect(text)
