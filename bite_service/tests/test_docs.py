@@ -1,6 +1,7 @@
 """The API docs (Swagger UI at /docs, the spec at /openapi.yaml) and the model's name."""
 import dataclasses
 import json
+import re
 
 import yaml
 
@@ -31,7 +32,7 @@ def test_the_spec_matches_the_routes():
     spec = _spec(app.test_client())
     routes = {}
     for rule in app.url_map.iter_rules():
-        path = rule.rule.replace("<job_id>", "{id}")
+        path = re.sub(r"<(?:path:)?(\w+)>", lambda m: "{id}" if m.group(1) == "job_id" else "{%s}" % m.group(1), rule.rule)
         routes.setdefault(path, set()).update(m.lower() for m in rule.methods - {"HEAD", "OPTIONS"})
     for path, ops in spec["paths"].items():
         methods = {m for m in ops if m in ("get", "post", "delete", "put", "patch")}
