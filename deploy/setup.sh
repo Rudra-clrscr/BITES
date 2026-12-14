@@ -164,7 +164,7 @@ EOF
 The Bite API is running at https://$DOMAIN$PREFIX/  (model: BONC B&G AI; the rest of $DOMAIN is untouched)
 
   API docs:      https://$DOMAIN$PREFIX/docs   (Swagger UI; the spec is https://$DOMAIN$PREFIX/openapi.yaml)
-  Create a Bite: POST https://$DOMAIN$PREFIX/v1/bite/jobs
+  Create a Bite: POST https://$DOMAIN$PREFIX/v1/bite/summary
   Ready check:   curl -s https://$DOMAIN$PREFIX/ready
   Auth:          $( [[ -n "$TOKEN" ]] && echo "every /v1/bite call needs  Authorization: Bearer <SERVICE_TOKEN from deploy/.env>" || echo "none - the API is open to all (set SERVICE_TOKEN in deploy/.env to lock it)")
 

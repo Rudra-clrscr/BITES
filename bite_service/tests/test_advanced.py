@@ -159,10 +159,10 @@ def test_a_bulleted_bite_gets_a_still_missing_asked_fact_as_its_own_point():
 def test_api_takes_include_facts_as_its_own_job():
     app, c = make_app([answer(FACTUAL), answer(FACTUAL)])
     try:
-        bad = c.post("/v1/bite/jobs", json={"Body": BODY, "IncludeFacts": "14 days"})
+        bad = c.post("/v1/bite/summary", json={"Body": BODY, "IncludeFacts": "14 days"})
         assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "IncludeFacts"
-        a = c.post("/v1/bite/jobs", json={"Body": BODY, "ContentId": "8", "Advanced": True}).get_json()["Data"]
-        b = c.post("/v1/bite/jobs", json={"Body": BODY, "ContentId": "8",
+        a = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "8", "Advanced": True}).get_json()["Data"]
+        b = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "8",
                                           "IncludeFacts": ["target of 10 days"]}).get_json()["Data"]
         assert a["JobId"] != b["JobId"] and b["Advanced"] is True
         assert b["IncludeFacts"] == ["target of 10 days"]
@@ -220,10 +220,10 @@ def make_app(answers):
 def test_api_takes_advanced_and_keeps_it_a_separate_job():
     app, c = make_app([answer(FACTUAL)])
     try:
-        bad = c.post("/v1/bite/jobs", json={"Body": BODY, "Advanced": "yes"})
+        bad = c.post("/v1/bite/summary", json={"Body": BODY, "Advanced": "yes"})
         assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "Advanced"
-        a = c.post("/v1/bite/jobs", json={"Body": BODY, "ContentId": "7", "Advanced": True}).get_json()["Data"]
-        b = c.post("/v1/bite/jobs", json={"Body": BODY, "ContentId": "7"}).get_json()["Data"]
+        a = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "7", "Advanced": True}).get_json()["Data"]
+        b = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "7"}).get_json()["Data"]
         assert a["JobId"] != b["JobId"] and a["Advanced"] is True and b["Advanced"] is False
         s = c.get("/v1/bite/settings").get_json()["Data"]
         assert s["advanced"]["label"] == "Advanced Bite" and s["advanced"]["min_figures"] == 5

@@ -119,7 +119,7 @@ class BiteResult:
     # Advanced Bite only: the article's facts the model found, checked against the article,
     # each {"Text": "...", "Used": true|false} - whether the Bite carries it. See app/facts.py.
     Facts: list[dict] = field(default_factory=list)
-    # The Bite's language - its article's - as a code ("hi", "hi-Latn", "ta"; "fr" for a language
+    # The Bite's language - its article's - as a code ("hi", "hi-Latn", "ta"; "pt" for a language
     # outside app/language.LANGUAGES) and a name in English for display ("Hindi"). Detected by the
     # service and named by the model, see app/language.resolve. None: it could not be told.
     Language: str | None = None

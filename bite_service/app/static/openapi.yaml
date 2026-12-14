@@ -7,10 +7,13 @@ info:
     (spaces not counted), in the article's own language, with hashtags. The full contract is
     `contracts/bite_summary_api.md`; this page is generated from the same rules.
 
-    **Trying it here:** open `POST /v1/bite/jobs`, press *Try it out*, pick an example and keep
+    **Trying it here:** open `POST /v1/bite/summary`, press *Try it out*, pick an example and keep
     `"Wait": true` - the response comes when the Bite is finished (about 1-2 minutes on the
     server's CPU, longer if other Bites are queued). Without `Wait` you get the job at once
-    (202) and follow it with `GET /v1/bite/jobs/{id}` or the stream.
+    (202) and follow it with `GET /v1/bite/summary/{id}` or its stream.
+
+    **Old paths:** `POST /v1/bite/jobs` and `/v1/bite/jobs/{id}` (and its `/stream`) were the
+    names before `/v1/bite/summary`. They still work and behave the same, but are deprecated.
 
     **Auth:** none - the endpoints are open. If the server sets `SERVICE_TOKEN`, every
     `/v1/bite` call needs `Authorization: Bearer <token>` and `/ready` reports
@@ -37,7 +40,7 @@ tags:
     description: "Mocks of what the .NET server owns (login, likes, views, stats). Served only with `DEMO_PAGE=1`; `404` otherwise. Not part of the contract."
 
 paths:
-  /v1/bite/jobs:
+  /v1/bite/summary:
     post:
       tags: [Bites]
       summary: Create a Bite
@@ -48,8 +51,8 @@ paths:
           Bite - `200` at once with `Result.Source: "original"`, no model call.
         - **`"Wait": true`**: `200` when the Bite is done, with `Data.Result` filled in; a failure
           comes back as an error (`422`, `502`, `503`, `504`).
-        - **Default**: `202` with the queued job. Follow it with `GET /v1/bite/jobs/{id}/stream`
-          (live) or poll `GET /v1/bite/jobs/{id}`.
+        - **Default**: `202` with the queued job. Follow it with `GET /v1/bite/summary/{id}/stream`
+          (live) or poll `GET /v1/bite/summary/{id}`.
 
         A second POST for the same `SourceType` + `ContentId` + `Format` + `Advanced` while a job
         is queued or running returns that same job (`202`, "A job for this content is already in
@@ -171,7 +174,7 @@ paths:
                   StartedAt: "2026-12-11T09:30:00Z"
                   FinishedAt: "2026-12-11T09:31:12Z"
                   LastEventId: 214
-                  StreamUrl: /v1/bite/jobs/9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50/stream
+                  StreamUrl: /v1/bite/summary/9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50/stream
         "202":
           description: Queued (or the same job already in progress). Follow `StreamUrl`, or poll.
           content:
@@ -199,7 +202,7 @@ paths:
                   StartedAt: null
                   FinishedAt: null
                   LastEventId: 1
-                  StreamUrl: /v1/bite/jobs/9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50/stream
+                  StreamUrl: /v1/bite/summary/9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50/stream
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "413":
@@ -236,7 +239,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorEnvelope"}
 
-  /v1/bite/jobs/{id}:
+  /v1/bite/summary/{id}:
     parameters:
       - $ref: "#/components/parameters/JobId"
     get:
@@ -266,7 +269,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/JobNotFound"}
 
-  /v1/bite/jobs/{id}/stream:
+  /v1/bite/summary/{id}/stream:
     parameters:
       - $ref: "#/components/parameters/JobId"
     get:
@@ -345,7 +348,7 @@ paths:
         written in its article's own language; translating it is this separate request.
 
         It is a job in the same queue as Bites (one model): `202` with the job, followed with
-        `GET /v1/bite/jobs/{id}` or its stream (`headline` / `summary` deltas, `reset`, `done`),
+        `GET /v1/bite/translate/{id}` or its stream (`headline` / `summary` deltas, `reset`, `done`),
         or `"Wait": true` for `200` with the translation. The translation keeps the Bite's
         structure (the same bullet points), its names and figures, and the Bite limits.
         Warnings: `number_not_in_source` (a figure the original does not have),
@@ -407,7 +410,7 @@ paths:
                     Model: BONC B&G AI
                     PromptVersion: bite-summary-v17
         "202":
-          description: Queued. Follow `StreamUrl`, or poll `GET /v1/bite/jobs/{id}`.
+          description: Queued. Follow `StreamUrl`, or poll `GET /v1/bite/translate/{id}`.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/JobEnvelope"}
@@ -433,6 +436,65 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorEnvelope"}
 
+  /v1/bite/translate/{id}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Translation]
+      summary: Where a translation job is
+      description: The same as `GET /v1/bite/summary/{id}`, for the job `POST /v1/bite/translate` returned.
+      operationId: getTranslateJob
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+    delete:
+      tags: [Translation]
+      summary: Cancel a translation job
+      description: The same as `DELETE /v1/bite/summary/{id}`.
+      operationId: cancelTranslateJob
+      responses:
+        "200":
+          description: Cancellation requested; the job as it is now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobEnvelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+
+  /v1/bite/translate/{id}/stream:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Translation]
+      summary: Follow a translation live (Server-Sent Events)
+      description: The same events as `GET /v1/bite/summary/{id}/stream` (`queue`, `started`, `headline`, `summary`, `reset`, `done`, `failed`, `cancelled`); `done.Result` is the translation.
+      operationId: streamTranslateJob
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: {type: integer, minimum: 0}
+          description: Resume after this event id.
+        - name: after
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
+          description: The same as `Last-Event-ID`, for clients that cannot set headers.
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+
   /v1/bite/languages:
     get:
       tags: [Translation]
@@ -453,7 +515,7 @@ paths:
                         items: {$ref: "#/components/schemas/LanguageOption"}
               example:
                 Success: true
-                Message: 13 languages.
+                Message: 24 languages.
                 Data:
                   - {Code: en, Name: English, Native: English, Script: latin}
                   - {Code: hi, Name: Hindi, Native: हिन्दी, Script: devanagari}
@@ -875,7 +937,7 @@ components:
       in: path
       required: true
       schema: {type: string}
-      description: "`Data.JobId` from `POST /v1/bite/jobs`."
+      description: "`Data.JobId` from `POST /v1/bite/summary` or `POST /v1/bite/translate`."
 
   responses:
     BadRequest:
@@ -974,7 +1036,7 @@ components:
       type: object
       properties:
         JobId: {type: string}
-        Kind: {type: string, enum: [bite, translate], description: "`bite` (POST /v1/bite/jobs) or `translate` (POST /v1/bite/translate)."}
+        Kind: {type: string, enum: [bite, translate], description: "`bite` (POST /v1/bite/summary) or `translate` (POST /v1/bite/translate)."}
         Status: {type: string, enum: [queued, running, succeeded, failed, cancelled]}
         Position: {type: integer, nullable: true, description: "0 while running, 1+ in the queue, null when finished."}
         EstimatedWaitSec: {type: integer, nullable: true}
@@ -1033,11 +1095,11 @@ components:
         Language:
           type: string
           nullable: true
-          description: "The Bite's language - always its article's - as a code: `en`, `hi`, `hi-Latn` (Hinglish), `mr`, `ta`, `bn`, `ur`, ... or an ISO 639 code (`fr`) for a language outside that list. The service detects it and the model names it (the service's own detection wins where it can tell). Null when it could not be told."
+          description: "The Bite's language - always its article's - as a code: `en`, `hi`, `hi-Latn` (Hinglish), `mr`, `ta`, `bn`, `ur`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, `ar`, ... or an ISO 639 code (`pt`) for a language outside that list. The service detects it and the model names it (the service's own detection wins where it can tell). Null when it could not be told."
         LanguageName:
           type: string
           nullable: true
-          description: 'The language''s name in English, for display next to the hashtags and location: "Hindi", "Hinglish", "Tamil", "French". Can be set when Language is null (a language the model named that has no code here).'
+          description: 'The language''s name in English, for display next to the hashtags and location: "Hindi", "Hinglish", "Tamil", "French", "Portuguese". Can be set when Language is null (a language the model named that has no code here).'
         Attempts: {type: integer, description: Model calls it took (retries included).}
         Cut: {type: string, enum: [none, point, sentence, word, hard]}
         InputTruncated: {type: boolean, description: "The article was long; the model saw its start, headings and last paragraph."}
@@ -1086,7 +1148,7 @@ components:
         Headline: {type: string, maxLength: 1000}
         Summary: {type: string, description: "The Bite's text, at most 750 characters (the Bite limit). Bullet points start with `• `, one per line, and stay bullet points."}
         Hashtags: {type: array, maxItems: 5, items: {type: string}, description: "Translated too, when given."}
-        TargetLanguage: {type: string, description: "A `Code` from `GET /v1/bite/languages` (or its English name): `en`, `hi`, `hi-Latn`, `mr`, `bn`, `gu`, `pa`, `or`, `ta`, `te`, `kn`, `ml`, `ur`."}
+        TargetLanguage: {type: string, description: "A `Code` from `GET /v1/bite/languages` (or its English name): `en`, `hi`, `hi-Latn`, `mr`, `bn`, `gu`, `pa`, `or`, `ta`, `te`, `kn`, `ml`, `ur`, `es`, `fr`, `de`, `nl`, `da`, `it`, `af`, `ja`, `ko`, `zh`, `ar`."}
         SourceLanguage: {type: string, description: "The Bite's language, if you know it (`Result.Language`). Detected otherwise."}
         ContentId:
           oneOf: [{type: string, maxLength: 128}, {type: integer}]

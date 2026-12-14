@@ -1,9 +1,12 @@
 """HTTP API for the .NET server. Nothing else should be able to reach it.
 
-    POST   /v1/bite/jobs                 start a summary (or get the original back at once)
-    GET    /v1/bite/jobs/<id>            where a job is, its partial text, its result
-    GET    /v1/bite/jobs/<id>/stream     the same as Server-Sent Events, live
-    DELETE /v1/bite/jobs/<id>            cancel (the author left the preview)
+    POST   /v1/bite/summary              create a Bite
+    GET    /v1/bite/summary/<id>         where a Bite job is, its partial text, its result
+    GET    /v1/bite/summary/<id>/stream  the same as Server-Sent Events, live
+    DELETE /v1/bite/summary/<id>         cancel (the author left the preview)
+    GET    /v1/bite/translate/<id>[/stream], DELETE /v1/bite/translate/<id>: the same for a
+                                         translation job (either prefix serves any job id)
+    Old names, deprecated but still served: POST /v1/bite/jobs, and /v1/bite/jobs/<id>[/stream].
     POST   /v1/bite/measure              the length rule applied to a headline/summary
     POST   /v1/bite/translate            a Bite translated into another language (a job too)
     GET    /v1/bite/languages            the languages a Bite can be translated into
@@ -167,7 +170,8 @@ def _parse_article():
 
 
 def _with_urls(data: dict) -> dict:
-    data["StreamUrl"] = f"{request.script_root}/v1/bite/jobs/{data['JobId']}/stream"
+    kind = "translate" if data.get("Kind") == "translate" else "summary"
+    data["StreamUrl"] = f"{request.script_root}/v1/bite/{kind}/{data['JobId']}/stream"
     return data
 
 
@@ -184,7 +188,8 @@ _FAILURE_HTTP_STATUS = {
 }
 
 
-@bp.post("/v1/bite/jobs")
+@bp.post("/v1/bite/summary")
+@bp.post("/v1/bite/jobs")   # its old name, deprecated: kept so callers built on it don't break
 def create_job():
     """THE endpoint that creates a Bite. Two ways to get the result:
 
@@ -306,6 +311,11 @@ def _job_or_404(job_id: str):
     return job, None
 
 
+# A job is followed under the endpoint that created it: /v1/bite/summary/<id> for a Bite,
+# /v1/bite/translate/<id> for a translation. Either prefix serves any job id, so a caller that
+# mixes them up still works. /v1/bite/jobs/<id> is the old name, deprecated.
+@bp.get("/v1/bite/summary/<job_id>")
+@bp.get("/v1/bite/translate/<job_id>")
 @bp.get("/v1/bite/jobs/<job_id>")
 def get_job(job_id: str):
     job, err = _job_or_404(job_id)
@@ -314,6 +324,8 @@ def get_job(job_id: str):
     return jsonify(_envelope(_with_urls(_svc().queue.snapshot(job)), f"Job {job.status}.")), 200
 
 
+@bp.delete("/v1/bite/summary/<job_id>")
+@bp.delete("/v1/bite/translate/<job_id>")
 @bp.delete("/v1/bite/jobs/<job_id>")
 def cancel_job(job_id: str):
     job, err = _job_or_404(job_id)
@@ -327,6 +339,8 @@ def _sse(event) -> str:
     return f"id: {event.seq}\nevent: {event.kind}\ndata: {json.dumps(event.data, ensure_ascii=False)}\n\n"
 
 
+@bp.get("/v1/bite/summary/<job_id>/stream")
+@bp.get("/v1/bite/translate/<job_id>/stream")
 @bp.get("/v1/bite/jobs/<job_id>/stream")
 def stream_job(job_id: str):
     job, err = _job_or_404(job_id)

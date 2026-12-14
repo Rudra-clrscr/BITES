@@ -436,7 +436,7 @@ $("go").onclick = start;
 $("regenerate").onclick = start;
 $("cancel").onclick = async () => {
   if (!job) return;
-  await fetch(`/v1/bite/jobs/${job.id}`, { method: "DELETE", headers: headers(false) });
+  await fetch(`/v1/bite/summary/${job.id}`, { method: "DELETE", headers: headers(false) });
 };
 
 function busy(on) { $("go").disabled = on; $("regenerate").disabled = on; $("cancel").disabled = !on; }
@@ -456,7 +456,7 @@ async function start() {
   busy(true); setStep("queued"); setStatus("Sending the article…", "");
   let r, body;
   try {
-    r = await fetch("/v1/bite/jobs", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
+    r = await fetch("/v1/bite/summary", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
     body = await r.json();
   } catch (e) { busy(false); return failed("unavailable", "The Bite service is not reachable."); }
   if (!body.Success) {
@@ -477,7 +477,7 @@ async function stream(attempt = 0) {
   const h = headers(false);
   if (job.lastEventId) h["Last-Event-ID"] = String(job.lastEventId);
   try {
-    const r = await fetch(`/v1/bite/jobs/${job.id}/stream`, { headers: h, signal: ctl.signal });
+    const r = await fetch(`/v1/bite/summary/${job.id}/stream`, { headers: h, signal: ctl.signal });
     if (!r.ok) { const b = await r.json(); busy(false); return failed(b.Data && b.Data.code, esc(b.Message)); }
     const reader = r.body.getReader(); const dec = new TextDecoder();
     let buf = "";

@@ -1,6 +1,6 @@
 // BONC Bite in the BONC Network web look - Enhanced Front-End & Admin Portal.
 //
-// Real: summarizer (POST /v1/bite/jobs + SSE stream), server length check (POST /v1/bite/measure),
+// Real: summarizer (POST /v1/bite/summary + SSE stream), server length check (POST /v1/bite/measure),
 // runtime settings API (GET/POST /v1/bite/settings), and admin logs API (GET /v1/bite/admin/logs).
 // Simulated: members, local state persistence, likes/saves/views.
 "use strict";
@@ -1438,7 +1438,7 @@ async function switchFormat(fmt, adv = flow && flow.advanced) {
   stashFormat();
   if (flow.jobId && !flow.done) {
     // Only one job runs at a time on the server: free it for the format the author wants now.
-    fetch(`/v1/bite/jobs/${flow.jobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
+    fetch(`/v1/bite/summary/${flow.jobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
   }
   if (flow.abort) flow.abort.abort();
   flow.format = fmt; flow.advanced = adv;
@@ -1508,13 +1508,13 @@ async function generate(include = []) {
   if (include.length) payload.IncludeFacts = include;
   let r, body;
   try {
-    r = await fetch("/v1/bite/jobs", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
+    r = await fetch("/v1/bite/summary", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
     body = await r.json();
   } catch { if (flow === my && my.gen === gen) failed("unavailable", "The summarizer can't be reached right now."); return; }
   if (flow !== my || my.gen !== gen) {
     // The author switched format (or closed) while this request was in flight.
     if (body.Success && body.Data.Status !== "succeeded") {
-      fetch(`/v1/bite/jobs/${body.Data.JobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
+      fetch(`/v1/bite/summary/${body.Data.JobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
     }
     return;
   }
@@ -1532,7 +1532,7 @@ async function streamJob(attempt = 0) {
   const my = flow; const gen = my.gen; const ctl = new AbortController(); my.abort = ctl;
   const h = headers(false); if (my.lastEventId) h["Last-Event-ID"] = String(my.lastEventId);
   try {
-    const r = await fetch(`/v1/bite/jobs/${my.jobId}/stream`, { headers: h, signal: ctl.signal });
+    const r = await fetch(`/v1/bite/summary/${my.jobId}/stream`, { headers: h, signal: ctl.signal });
     const current = () => flow === my && my.gen === gen;
     if (!r.ok) { const b = await r.json(); if (current()) failed(b.Data && b.Data.code, esc(b.Message)); return; }
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -1789,7 +1789,7 @@ $("bHashtags").addEventListener("blur", () => {
 
 async function closeFlow() {
   if (flow && flow.jobId && !flow.done) {
-    try { await fetch(`/v1/bite/jobs/${flow.jobId}`, { method: "DELETE", headers: headers(false) }); } catch {}
+    try { await fetch(`/v1/bite/summary/${flow.jobId}`, { method: "DELETE", headers: headers(false) }); } catch {}
   }
   if (flow && flow.abort) flow.abort.abort();
   flow = null; hide("biteModal");
@@ -2539,7 +2539,7 @@ $("btnRunSandbox").onclick = async () => {
 };
 
 // ==================================================================
-// CREATE BONC BITE 2-STEP FLOW (BONC Design + POST /v1/bite/jobs with "Wait": true)
+// CREATE BONC BITE 2-STEP FLOW (BONC Design + POST /v1/bite/summary with "Wait": true)
 // ==================================================================
 const cbState = {
   step: 1,                  // 1 | 2
@@ -2949,11 +2949,11 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
     $("cbPreviewRegenBtn").disabled = true;
     $("cbPreviewRegenBtn").textContent = "⏳ Regenerating…";
   }
-  cbSetStatus(statusTarget, isRegen ? "Regenerating Bite with AI…" : `Sending article to AI (<code>POST /v1/bite/jobs</code>)…`, "");
+  cbSetStatus(statusTarget, isRegen ? "Regenerating Bite with AI…" : `Sending article to AI (<code>POST /v1/bite/summary</code>)…`, "");
 
   let r, resJson;
   try {
-    r = await fetch("/v1/bite/jobs", { method: "POST", headers: headers(true), body: JSON.stringify({ ...payload, Wait: true }) });
+    r = await fetch("/v1/bite/summary", { method: "POST", headers: headers(true), body: JSON.stringify({ ...payload, Wait: true }) });
     resJson = await r.json();
   } catch {
     cbState.busy = false;

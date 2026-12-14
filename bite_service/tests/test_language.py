@@ -48,6 +48,10 @@ def test_script_of_tells_the_major_scripts_apart(text, script):
     ("We opened our second plant in Pune and the team is now 120 people.", "en"),
     ("TechFab ne Ahmedabad mein naya unit shuru kiya hai aur 45 logon ko job mili hai.", "hi-Latn"),
     ("எங்கள் இரண்டாவது ஆலை", "ta"), ("আমাদের নতুন গুদাম", "bn"), ("ہم نے نیا کارخانہ کھولا ہے", "ur"),
+    ("私たちは東京に新しい工場を開設しました。", "ja"),
+    ("우리는 서울에 두 번째 공장을 열었습니다.", "ko"),
+    ("我们在上海开设了第二家工厂。", "zh"),
+    ("افتتحنا مصنعنا الثاني في الرياض ويعمل فيه 120 موظفا.", "ar"),
 ])
 def test_detect_names_the_language(text, code):
     assert detect(text).code == code
@@ -55,6 +59,12 @@ def test_detect_names_the_language(text, code):
 
 def test_detect_does_not_guess_what_it_cannot_tell():
     assert detect("Nous avons ouvert une usine") is None          # Latin, but not English
+    assert detect("On a ouvert une deuxième usine à Lyon avec 120 personnes.") is None
+    assert detect("GreenPack hat in Berlin ein zweites Werk eröffnet.") is None
+    assert detect("We hebben een tweede fabriek in Utrecht geopend.") is None
+    assert detect("Vi har åbnet en ny fabrik for emballage.") is None
+    assert detect("Abbiamo aperto il secondo stabilimento in Italia.") is None
+    assert detect("Ons het 'n tweede aanleg in Kaapstad geopen.") is None
     assert detect("نحن فتحنا مصنعا جديدا") is None                  # Arabic, not Urdu
     assert detect("Наш новый завод") is None
     assert detect("") is None
@@ -63,6 +73,11 @@ def test_detect_does_not_guess_what_it_cannot_tell():
 def test_prompt_names():
     assert LANGUAGES["ta"].prompt_name == "Tamil, written in Tamil script"
     assert LANGUAGES["en"].prompt_name == "English"
+    assert LANGUAGES["es"].prompt_name == "Spanish"
+    assert LANGUAGES["ja"].prompt_name == "Japanese, written in kanji and kana"
+    assert LANGUAGES["ko"].prompt_name == "Korean, written in Hangul script"
+    assert LANGUAGES["zh"].prompt_name == "Chinese, written in Han script"
+    assert LANGUAGES["ar"].prompt_name == "Arabic, written in Arabic script"
     assert "Latin letters" in LANGUAGES["hi-Latn"].prompt_name
     assert describe(None, "cyrillic") == "the article's own language, written in Cyrillic script"
 

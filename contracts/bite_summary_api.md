@@ -34,10 +34,12 @@ always served, and "Try it out" works against the live service.
 Every JSON response is the company `ApiResponse<T>`: `Success`, `Message`, `Data`. Refusals have
 `Success: false` and `Data.code` (stable, branch on it) and `Data.message` (prose, may change).
 
-## `POST /v1/bite/jobs`: create a Bite
+## `POST /v1/bite/summary`: create a Bite
 
 This is the **only** endpoint that creates a Bite. (`POST /v1/bite/create`, added on 9 Dec, is
-gone: it is this endpoint with `"Wait": true`.)
+gone: it is this endpoint with `"Wait": true`.) Until 12 Dec it was `POST /v1/bite/jobs`, and a job
+was followed at `/v1/bite/jobs/{id}`. Those paths still work and behave the same, but they are
+deprecated: move to `/v1/bite/summary` and `/v1/bite/summary/{id}`.
 
 ```json
 {
@@ -72,7 +74,7 @@ gone: it is this endpoint with `"Wait": true`.)
   "SourceType": "article", "ContentId": "3f6c2a1e-...",
   "Partial": {"Headline": "", "Summary": ""}, "Result": null, "Error": null,
   "CreatedAt": "2026-11-21T16:36:05.076Z", "StartedAt": null, "FinishedAt": null,
-  "LastEventId": 1, "StreamUrl": "/v1/bite/jobs/b574b59c0ff94d0fbeb77c3d11d22dad/stream"}}
+  "LastEventId": 1, "StreamUrl": "/v1/bite/summary/b574b59c0ff94d0fbeb77c3d11d22dad/stream"}}
 ```
 
 **Short articles are queued too.** If the article is already 750 characters or shorter and
@@ -134,20 +136,21 @@ Figures are checked in any digit system: `২৬ কোটি` in a Bengali Bite
 and to show next to the hashtags and the location:
 
 - `Result.Language`: a code. `en`, `hi`, `hi-Latn` (Hinglish), `mr`, `bn`, `gu`, `pa`, `or`, `ta`,
-  `te`, `kn`, `ml`, `ur`, or an ISO 639 code such as `fr` for a language outside that list.
-- `Result.LanguageName`: its name in English, for display: "Hindi", "Hinglish", "French".
+  `te`, `kn`, `ml`, `ur`, `es`, `fr`, `de`, `nl`, `da`, `it`, `af`, `ja`, `ko`, `zh`, `ar`, or an
+  ISO 639 code such as `pt` for a language outside that list.
+- `Result.LanguageName`: its name in English, for display: "Hindi", "Hinglish", "French", "Portuguese".
 
 The model names the article's language first in every answer, and the service checks it: its own
 detection (the script, and common words to tell Hindi from Marathi and English from Hinglish)
 wins where it can tell, and the model's answer can never contradict the script. The model's
-answer fills in the rest, so a French article reports `fr` / "French". Both are `null` when
+answer fills in the rest, so a French or Portuguese article reports `fr` / "French" or `pt` / "Portuguese". Both are `null` when
 neither can tell. `Result.Script` is the script the Bite is written in.
 
 ## Translating a Bite
 
 `POST /v1/bite/translate` translates a finished Bite into a language the user picks: the author
 who wants their Bite in another language, or a reader who wants to read it in theirs.
-`GET /v1/bite/languages` lists the languages (`Code`, `Name`, `Native`, `Script`), the 13 above.
+`GET /v1/bite/languages` lists the languages (`Code`, `Name`, `Native`, `Script`), the 24 above.
 
 ```json
 {
@@ -169,8 +172,9 @@ who wants their Bite in another language, or a reader who wants to read it in th
 | `ContentId`, `SourceType` | no | A second request for the same Bite, text and language while one runs returns that job. |
 | `Wait` | no | As for Bites: `200` with the result, or `202` and the job. |
 
-It is a job in the same queue as Bites (there is one model), with the same `GET
-/v1/bite/jobs/{id}`, stream and cancel; `Data.Kind` is `"translate"`. The result has
+It is a job in the same queue as Bites (there is one model), with the same endpoints to follow
+and cancel it, under its own name: `GET /v1/bite/translate/{id}`, `GET /v1/bite/translate/{id}/stream`
+and `DELETE /v1/bite/translate/{id}` (`StreamUrl` points there). `Data.Kind` is `"translate"`. The result has
 `Headline`, `Summary`, `Hashtags`, `Language` / `LanguageName` (the target),
 `SourceLanguage` / `SourceLanguageName`, the counts, `Format` (the structure kept), `Warnings`,
 `Model` and `PromptVersion`. Names and figures are kept as written; the warnings point at what
@@ -188,7 +192,7 @@ with hardly any Hindi words in it ("hai", "mein", "ke") is retried and flagged w
 ## Formats
 
 The author picks how the Bite reads. Creating a Bite starts with `brief`, the single paragraph.
-The app offers the other three as alternatives; each one is a new `POST /v1/bite/jobs` with
+The app offers the other three as alternatives; each one is a new `POST /v1/bite/summary` with
 that `Format`.
 
 | `Format` | Label to show | Shape |
@@ -249,7 +253,7 @@ two ways to bring one in, and the author ticks which facts:
 - **Insert into text** (no call here): the app appends the fact to the author's draft, as a
   `• ` line in a bulleted Bite or as a sentence otherwise, and leaves it selected to reword.
   It is an ordinary edit: the length rule still applies on save.
-- **Rewrite with it**: a new `POST /v1/bite/jobs` with the same article, `Format` and
+- **Rewrite with it**: a new `POST /v1/bite/summary` with the same article, `Format` and
   `"IncludeFacts": ["20 November 2026"]`. The model must work every one of them in, keeping
   within the limits (it drops a weaker point to make room). The service ignores any fact whose
   figures are not in the article, and spends its fact retry if the first answer still leaves one
@@ -261,7 +265,9 @@ To keep the marks right while the author edits, the app can re-run the same chec
 after removing grouping commas, Devanagari digits as ASCII); a fact without figures, when at
 least half its words of 4+ letters appear, compared on their first 5 letters.
 
-## `GET /v1/bite/jobs/{id}/stream`: live progress (SSE)
+## `GET /v1/bite/summary/{id}/stream`: live progress (SSE)
+
+A translation job's stream is `GET /v1/bite/translate/{id}/stream`, with the same events.
 
 `text/event-stream`. Every event has an `id`, which is its sequence number in the job. To resume
 after a dropped connection, send `Last-Event-ID: <last id>` (or `?after=<id>`) and nothing is
@@ -287,13 +293,13 @@ Relaying: the .NET server should forward these events to the app as they arrive,
 buffering, rather than making the app call this service. A job can sit in the queue for a few
 minutes before its first token, so set the relay's read timeout to at least 5 minutes.
 
-## `GET /v1/bite/jobs/{id}`: snapshot
+## `GET /v1/bite/summary/{id}`: snapshot
 
 The same `Data` as the POST, for polling instead of streaming. `Partial` holds the text so far.
 `404 job_not_found` means the job expired (15 minutes after finishing) or the service restarted.
 Either way, treat it as failed and offer manual writing.
 
-## `DELETE /v1/bite/jobs/{id}`: cancel
+## `DELETE /v1/bite/summary/{id}`: cancel
 
 Call this when the author leaves the preview. A waiting job leaves the queue at once. A running
 job stops at its next token. If it's still reading the prompt, it can take up to the first-token
@@ -486,7 +492,7 @@ The article is already published, so a failure here never affects it.
 
 ## Regenerate
 
-`POST /v1/bite/jobs` again with the same `ContentId` once the previous job has finished. It
+`POST /v1/bite/summary` again with the same `ContentId` once the previous job has finished. It
 gets a new job. While the previous job is still running, the POST returns that job instead.
 
 ## Sizing

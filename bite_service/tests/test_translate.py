@@ -35,6 +35,8 @@ def test_the_model_names_what_detection_cannot_tell():
     d = resolve("French", FRENCH)
     assert (d.code, d.name) == ("fr", "French")
     assert (resolve("francais", FRENCH).code, resolve("Français", FRENCH).name) == ("fr", "French")
+    assert (resolve("espanol", FRENCH).code, resolve("Español", FRENCH).name) == ("es", "Spanish")
+    assert (resolve("Dansk", FRENCH).code, resolve("Afrikaans", FRENCH).code) == ("da", "af")
     assert resolve("Klingon", FRENCH).code is None and resolve("Klingon", FRENCH).name == "Klingon"
     assert resolve("", FRENCH).name is None and resolve("<script>", FRENCH).name is None
 
@@ -119,8 +121,47 @@ def test_a_bite_already_in_that_language_is_refused():
 def test_languages_endpoint():
     app, _ = make_app()
     rows = app.test_client().get("/v1/bite/languages").get_json()["Data"]
-    assert {"Code": "ta", "Name": "Tamil", "Native": "தமிழ்", "Script": "tamil"} in rows
+    assert len(rows) == 24
+    for expected in (
+        {"Code": "ta", "Name": "Tamil", "Native": "தமிழ்", "Script": "tamil"},
+        {"Code": "es", "Name": "Spanish", "Native": "Español", "Script": "latin"},
+        {"Code": "fr", "Name": "French", "Native": "Français", "Script": "latin"},
+        {"Code": "de", "Name": "German", "Native": "Deutsch", "Script": "latin"},
+        {"Code": "nl", "Name": "Dutch", "Native": "Nederlands", "Script": "latin"},
+        {"Code": "da", "Name": "Danish", "Native": "Dansk", "Script": "latin"},
+        {"Code": "it", "Name": "Italian", "Native": "Italiano", "Script": "latin"},
+        {"Code": "af", "Name": "Afrikaans", "Native": "Afrikaans", "Script": "latin"},
+        {"Code": "ja", "Name": "Japanese", "Native": "日本語", "Script": "cjk"},
+        {"Code": "ko", "Name": "Korean", "Native": "한국어", "Script": "hangul"},
+        {"Code": "zh", "Name": "Chinese", "Native": "中文", "Script": "cjk"},
+        {"Code": "ar", "Name": "Arabic", "Native": "العربية", "Script": "arabic"},
+    ):
+        assert expected in rows
     app.extensions["bite"].queue.stop()
+
+
+@pytest.mark.parametrize("target,headline,points,script", [
+    ("es", "GreenPack abre su segunda planta en Pune",
+     ["GreenPack abrió su segunda planta en Pune en marzo de 2026.", "Emplea a 120 personas.", "Produce 4.5 toneladas al día."],
+     "latin"),
+    ("ja", "GreenPackがプネに第二工場を開設",
+     ["GreenPackは2026年三月にプネに第二工場を開設しました。", "従業員数は120人で、食品包装材を製造しています。", "毎日4.5トンの生分解性包装材を生産しています。"],
+     "cjk"),
+    ("ko", "푸네에 두 번째 공장을 설립한 그린팩",
+     ["그린팩은 2026년 삼월 인도 푸네에 두 번째 친환경 식품 포장 공장을 열었습니다.", "현재 이 공장에서는 120명의 직원이 함께 일하고 있습니다.", "사탕수수 섬유를 활용해 하루 4.5톤의 포장재를 생산합니다."],
+     "hangul"),
+    ("zh", "在浦那开设第二家环保包装工厂",
+     ["该企业在2026年三月于浦那开设了第二家环保包装工厂。", "新工厂目前雇佣了120名员工并投入全面运营。", "工厂每天利用甘蔗渣生产4.5吨可堆肥食品包装。"],
+     "cjk"),
+    ("ar", "GreenPack تفتتح مصنعها الثاني في بوني",
+     ["افتتحت GreenPack مصنعها الثاني في بوني في مارس 2026.", "يعمل فيه 120 موظفا.", "ينتج 4.5 طن يوميا."],
+     "arabic"),
+])
+def test_translate_supports_new_languages(target, headline, points, script):
+    s, _ = summarizer([json.dumps({"headline": headline, "points": points})])
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target=target))
+    assert r.Language == target and r.Script == script and r.Warnings == []
+    assert r.Summary.count("•") == 3
 
 
 def test_translate_endpoint_waits_for_the_translation():
@@ -140,8 +181,13 @@ def test_translate_endpoint_queues_without_wait():
     c = app.test_client()
     job = c.post("/v1/bite/translate", json={"Summary": BITE, "TargetLanguage": "hi"})
     assert job.status_code == 202
-    done = wait_done(c, job.get_json()["Data"]["JobId"])
+    job_id = job.get_json()["Data"]["JobId"]
+    assert job.get_json()["Data"]["StreamUrl"] == f"/v1/bite/translate/{job_id}/stream"
+    done = wait_done(c, job_id)
     assert done["Status"] == "succeeded" and done["Result"]["LanguageName"] == "Hindi"
+    assert c.get(f"/v1/bite/translate/{job_id}").get_json()["Data"]["Status"] == "succeeded"
+    events = c.get(f"/v1/bite/translate/{job_id}/stream").get_data(as_text=True)
+    assert "event: done" in events
     app.extensions["bite"].queue.stop()
 
 

@@ -231,18 +231,18 @@ def test_api_takes_a_format_and_keeps_formats_apart():
     app, _ = make_app(answers=[json.dumps(answers_for("highlights")), json.dumps(answers_for("brief"))])
     c = app.test_client()
     try:
-        r = c.post("/v1/bite/jobs", json={"Body": LONG, "ContentId": 5, "Format": "highlights"})
+        r = c.post("/v1/bite/summary", json={"Body": LONG, "ContentId": 5, "Format": "highlights"})
         assert r.status_code == 202 and r.get_json()["Data"]["Format"] == "highlights"
         # The paragraph of the same article is a separate job, not the bullet one.
-        r2 = c.post("/v1/bite/jobs", json={"Body": LONG, "ContentId": 5})
+        r2 = c.post("/v1/bite/summary", json={"Body": LONG, "ContentId": 5})
         assert r2.get_json()["Data"]["JobId"] != r.get_json()["Data"]["JobId"]
         assert r2.get_json()["Data"]["Format"] == "brief"
         done = wait_done(c, r.get_json()["Data"]["JobId"])
         assert done["Result"]["Format"] == "highlights"
         assert done["Result"]["Summary"].startswith(BULLET)
-        bad = c.post("/v1/bite/jobs", json={"Body": LONG, "Format": "table"})
+        bad = c.post("/v1/bite/summary", json={"Body": LONG, "Format": "table"})
         assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "Format"
-        bad = c.post("/v1/bite/jobs", json={"Body": LONG, "Format": ["highlights"]})
+        bad = c.post("/v1/bite/summary", json={"Body": LONG, "Format": ["highlights"]})
         assert bad.status_code == 400
     finally:
         app.extensions["bite"].queue.stop()

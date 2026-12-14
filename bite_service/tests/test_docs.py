@@ -38,7 +38,7 @@ def test_the_spec_matches_the_routes():
         methods = {m for m in ops if m in ("get", "post", "delete", "put", "patch")}
         assert path in routes, path
         assert methods <= routes[path], (path, methods, routes[path])
-    for path in ("/v1/bite/jobs", "/v1/bite/jobs/{id}", "/v1/bite/jobs/{id}/stream", "/v1/bite/measure",
+    for path in ("/v1/bite/summary", "/v1/bite/summary/{id}", "/v1/bite/summary/{id}/stream", "/v1/bite/translate/{id}", "/v1/bite/translate/{id}/stream", "/v1/bite/measure",
                  "/health", "/ready"):
         assert path in spec["paths"]
     app.extensions["bite"].queue.stop()
@@ -49,7 +49,7 @@ def test_the_spec_describes_every_result_field():
     spec = _spec(app.test_client())
     documented = set(spec["components"]["schemas"]["Result"]["properties"])
     assert documented == {f.name for f in dataclasses.fields(BiteResult)}
-    example = spec["paths"]["/v1/bite/jobs"]["post"]["responses"]["200"]["content"]["application/json"]["example"]
+    example = spec["paths"]["/v1/bite/summary"]["post"]["responses"]["200"]["content"]["application/json"]["example"]
     assert set(example["Data"]["Result"]) == documented
     app.extensions["bite"].queue.stop()
 
@@ -59,7 +59,7 @@ def test_the_model_is_called_bonc_bg_ai_everywhere_it_shows():
     c = app.test_client()
     ready = c.get("/ready").get_json()["Data"]
     assert ready["model"] == "BONC B&G AI"
-    job = c.post("/v1/bite/jobs", json={"Body": LONG}).get_json()["Data"]
+    job = c.post("/v1/bite/summary", json={"Body": LONG}).get_json()["Data"]
     result = wait_done(c, job["JobId"])["Result"]
     assert result["Model"] == "BONC B&G AI"
     for shown in (json.dumps(ready), json.dumps(result), c.get("/openapi.yaml").get_data(as_text=True)):
@@ -77,8 +77,8 @@ def test_links_carry_the_path_nginx_serves_the_api_under():
     assert 'src="/svm/bites/docs/swagger-ui-bundle.js"' in page and 'url: "/svm/bites/openapi.yaml"' in page
     spec = yaml.safe_load(c.get("/openapi.yaml", headers=h).get_data(as_text=True))
     assert spec["servers"][0]["url"] == "/svm/bites/"
-    job = c.post("/v1/bite/jobs", json={"Body": LONG}, headers=h).get_json()["Data"]
-    assert job["StreamUrl"] == f"/svm/bites/v1/bite/jobs/{job['JobId']}/stream"
+    job = c.post("/v1/bite/summary", json={"Body": LONG}, headers=h).get_json()["Data"]
+    assert job["StreamUrl"] == f"/svm/bites/v1/bite/summary/{job['JobId']}/stream"
     # Without the header (its own domain, or a laptop) nothing changes.
     assert yaml.safe_load(c.get("/openapi.yaml").get_data(as_text=True))["servers"][0]["url"] == "/"
     assert 'src="/docs/swagger-ui-bundle.js"' in c.get("/docs").get_data(as_text=True)

@@ -41,7 +41,7 @@ def demo_client():
 def wait_done(c, job_id, timeout=3):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        data = c.get(f"/v1/bite/jobs/{job_id}").get_json()["Data"]
+        data = c.get(f"/v1/bite/summary/{job_id}").get_json()["Data"]
         if data["Status"] in ("succeeded", "failed", "cancelled"):
             return data
         time.sleep(0.02)
@@ -57,14 +57,30 @@ def parse_sse(text):
     return events
 
 
+def test_the_old_paths_still_work(app_client):
+    """POST /v1/bite/jobs and /v1/bite/jobs/<id>[/stream] were the names until /v1/bite/summary:
+    callers built on them must keep working, and get the same job back for the same content."""
+    c, _ = app_client
+    new = c.post("/v1/bite/summary", json={"Body": LONG, "ContentId": 91})
+    old = c.post("/v1/bite/jobs", json={"Body": LONG, "ContentId": 91})
+    assert new.status_code == old.status_code == 202
+    job_id = new.get_json()["Data"]["JobId"]
+    assert old.get_json()["Data"]["JobId"] == job_id
+    assert old.get_json()["Data"]["StreamUrl"] == f"/v1/bite/summary/{job_id}/stream"
+    assert wait_done(c, job_id)["Status"] == "succeeded"
+    assert c.get(f"/v1/bite/jobs/{job_id}").get_json()["Data"]["Status"] == "succeeded"
+    assert "event: done" in c.get(f"/v1/bite/jobs/{job_id}/stream").get_data(as_text=True)
+    assert c.delete(f"/v1/bite/jobs/{job_id}").status_code == 200
+
+
 def test_create_job_then_result(app_client):
     c, _ = app_client
-    r = c.post("/v1/bite/jobs", json={"Title": "Plant", "Body": LONG, "ContentId": 77, "SourceType": "article"})
+    r = c.post("/v1/bite/summary", json={"Title": "Plant", "Body": LONG, "ContentId": 77, "SourceType": "article"})
     assert r.status_code == 202
     body = r.get_json()
     assert set(body) == {"Success", "Message", "Data"} and body["Success"] is True
     data = body["Data"]
-    assert data["ContentId"] == "77" and data["StreamUrl"] == f"/v1/bite/jobs/{data['JobId']}/stream"
+    assert data["ContentId"] == "77" and data["StreamUrl"] == f"/v1/bite/summary/{data['JobId']}/stream"
     done = wait_done(c, data["JobId"])
     assert done["Status"] == "succeeded"
     result = done["Result"]
@@ -76,9 +92,9 @@ def test_create_job_then_result(app_client):
 
 def test_stream_delivers_every_event_and_resumes(app_client):
     c, _ = app_client
-    job_id = c.post("/v1/bite/jobs", json={"Body": LONG}).get_json()["Data"]["JobId"]
+    job_id = c.post("/v1/bite/summary", json={"Body": LONG}).get_json()["Data"]["JobId"]
     wait_done(c, job_id)
-    r = c.get(f"/v1/bite/jobs/{job_id}/stream")
+    r = c.get(f"/v1/bite/summary/{job_id}/stream")
     assert r.mimetype == "text/event-stream"
     events = parse_sse(r.get_data(as_text=True))
     kinds = [k for _, k, _ in events]
@@ -86,7 +102,7 @@ def test_stream_delivers_every_event_and_resumes(app_client):
     summary = "".join(d["Delta"] for _, k, d in events if k == "summary")
     assert summary == events[-1][2]["Result"]["Summary"]
     # Resume after event 3: exactly the rest.
-    r2 = c.get(f"/v1/bite/jobs/{job_id}/stream", headers={"Last-Event-ID": "3"})
+    r2 = c.get(f"/v1/bite/summary/{job_id}/stream", headers={"Last-Event-ID": "3"})
     assert [e[0] for e in parse_sse(r2.get_data(as_text=True))] == [e[0] for e in events if e[0] > 3]
 
 
@@ -95,7 +111,7 @@ def test_short_article_keeps_its_text_and_gets_model_hashtags():
     app, client = make_app(answers=[tags])
     c = app.test_client()
     try:
-        r = c.post("/v1/bite/jobs", json={"Title": "Hiring", "Body": "We hired 12 engineers in Indore."})
+        r = c.post("/v1/bite/summary", json={"Title": "Hiring", "Body": "We hired 12 engineers in Indore."})
         assert r.status_code == 202   # queued like any job: the model picks the hashtags
         done = wait_done(c, r.get_json()["Data"]["JobId"])
         result = done["Result"]
@@ -118,7 +134,7 @@ def test_short_article_keeps_its_text_and_gets_model_hashtags():
 ])
 def test_bad_requests_use_the_envelope(app_client, payload, status, code):
     c, _ = app_client
-    r = c.post("/v1/bite/jobs", json=payload)
+    r = c.post("/v1/bite/summary", json=payload)
     assert r.status_code == status
     body = r.get_json()
     assert body["Success"] is False and body["Data"]["code"] == code
@@ -126,19 +142,19 @@ def test_bad_requests_use_the_envelope(app_client, payload, status, code):
 
 def test_not_json(app_client):
     c, _ = app_client
-    r = c.post("/v1/bite/jobs", data="hello", content_type="text/plain")
+    r = c.post("/v1/bite/summary", data="hello", content_type="text/plain")
     assert r.status_code == 400 and r.get_json()["Data"]["code"] == "invalid_json"
 
 
 def test_body_too_large(app_client):
     c, _ = app_client
-    r = c.post("/v1/bite/jobs", json={"Body": "x" * 100_001})
+    r = c.post("/v1/bite/summary", json={"Body": "x" * 100_001})
     assert r.status_code == 413 and r.get_json()["Data"]["code"] == "body_too_large"
 
 
 def test_unknown_job_is_404(app_client):
     c, _ = app_client
-    for url in ("/v1/bite/jobs/nope", "/v1/bite/jobs/nope/stream"):
+    for url in ("/v1/bite/summary/nope", "/v1/bite/summary/nope/stream", "/v1/bite/translate/nope"):
         r = c.get(url)
         assert r.status_code == 404 and r.get_json()["Data"]["code"] == "job_not_found"
 
@@ -146,7 +162,7 @@ def test_unknown_job_is_404(app_client):
 def test_failed_generation_reports_code():
     app, _ = make_app(answers=[LlmError("unavailable", "model server is not reachable")])
     c = app.test_client()
-    job_id = c.post("/v1/bite/jobs", json={"Body": LONG}).get_json()["Data"]["JobId"]
+    job_id = c.post("/v1/bite/summary", json={"Body": LONG}).get_json()["Data"]["JobId"]
     done = wait_done(c, job_id)
     assert done["Status"] == "failed" and done["Error"]["code"] == "unavailable"
     app.extensions["bite"].queue.stop()
@@ -158,7 +174,7 @@ def test_queue_full_is_503_with_retry_after():
     client.delay = 0.05
     c = app.test_client()
     # One running (or about to), one waiting: by the third submission there is no room.
-    responses = [c.post("/v1/bite/jobs", json={"Body": LONG, "ContentId": i}) for i in range(3)]
+    responses = [c.post("/v1/bite/summary", json={"Body": LONG, "ContentId": i}) for i in range(3)]
     refused = [r for r in responses if r.status_code == 503]
     assert refused, [r.status_code for r in responses]
     assert refused[0].get_json()["Data"]["code"] == "queue_full"
@@ -169,9 +185,9 @@ def test_queue_full_is_503_with_retry_after():
 def test_token_is_enforced_when_set():
     app, _ = make_app(token="s3cret")
     c = app.test_client()
-    assert c.post("/v1/bite/jobs", json={"Body": "x"}).status_code == 401
-    assert c.post("/v1/bite/jobs", json={"Body": "x"}, headers={"Authorization": "Bearer wrong"}).status_code == 401
-    ok = c.post("/v1/bite/jobs", json={"Body": "Short."}, headers={"Authorization": "Bearer s3cret"})
+    assert c.post("/v1/bite/summary", json={"Body": "x"}).status_code == 401
+    assert c.post("/v1/bite/summary", json={"Body": "x"}, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    ok = c.post("/v1/bite/summary", json={"Body": "Short."}, headers={"Authorization": "Bearer s3cret"})
     assert ok.status_code == 202
     # Health and readiness stay open for the load balancer and the deploy check.
     assert c.get("/health").status_code == 200
@@ -189,8 +205,8 @@ def test_ready_reports_model_down():
 
 def test_cancel_endpoint(app_client):
     c, _ = app_client
-    job_id = c.post("/v1/bite/jobs", json={"Body": LONG}).get_json()["Data"]["JobId"]
-    r = c.delete(f"/v1/bite/jobs/{job_id}")
+    job_id = c.post("/v1/bite/summary", json={"Body": LONG}).get_json()["Data"]["JobId"]
+    r = c.delete(f"/v1/bite/summary/{job_id}")
     assert r.status_code == 200 and r.get_json()["Success"] is True
 
 
@@ -224,7 +240,7 @@ def test_settings_endpoints(demo_client):
 def test_admin_logs_and_delete(demo_client):
     c, _ = demo_client
     # Submit a job so history has entries
-    c.post("/v1/bite/jobs", json={"Title": "Short", "Body": "Short post."})
+    c.post("/v1/bite/summary", json={"Title": "Short", "Body": "Short post."})
     logs = c.get("/v1/bite/admin/logs").get_json()["Data"]
     assert isinstance(logs, list)
     assert len(logs) >= 1
@@ -342,13 +358,13 @@ def test_settings_reach_the_model_client_and_read_time(demo_client):
 
 def test_wait_returns_the_finished_bite_in_one_response(app_client):
     c, _ = app_client
-    r = c.post("/v1/bite/jobs", json={"Title": "Plant", "Body": LONG, "SourceType": "article", "Wait": True})
+    r = c.post("/v1/bite/summary", json={"Title": "Plant", "Body": LONG, "SourceType": "article", "Wait": True})
     assert r.status_code == 200
     data = r.get_json()["Data"]
     assert data["Status"] == "succeeded" and data["JobId"]
     assert data["Result"]["Source"] == "model" and data["Result"]["Headline"] == "Plant"
     assert data["Result"]["CharCount"] <= 750
-    bad = c.post("/v1/bite/jobs", json={"Body": LONG, "Wait": "yes"})
+    bad = c.post("/v1/bite/summary", json={"Body": LONG, "Wait": "yes"})
     assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "Wait"
 
 
@@ -358,7 +374,7 @@ def test_body_can_be_sent_as_content_or_article_content():
     c = app.test_client()
     try:
         for name in ("Content", "ArticleContent"):
-            r = c.post("/v1/bite/jobs", json={"Title": "Hiring", name: "We hired 12 engineers in Indore.",
+            r = c.post("/v1/bite/summary", json={"Title": "Hiring", name: "We hired 12 engineers in Indore.",
                                                "ContentId": name, "Wait": True})
             assert r.status_code == 200
             res = r.get_json()["Data"]["Result"]
@@ -372,11 +388,11 @@ def test_wait_requires_token_and_maps_errors():
     app, _ = make_app(answers=[LlmError("unavailable", "model server down")], token="s3cret")
     c = app.test_client()
     try:
-        assert c.post("/v1/bite/jobs", json={"Body": LONG, "Wait": True}).status_code == 401
+        assert c.post("/v1/bite/summary", json={"Body": LONG, "Wait": True}).status_code == 401
         auth = {"Authorization": "Bearer s3cret"}
-        bad = c.post("/v1/bite/jobs", json={"Body": "<p> </p>", "Wait": True}, headers=auth)
+        bad = c.post("/v1/bite/summary", json={"Body": "<p> </p>", "Wait": True}, headers=auth)
         assert bad.status_code == 422 and bad.get_json()["Data"]["code"] == "empty_article"
-        down = c.post("/v1/bite/jobs", json={"Body": LONG, "Wait": True}, headers=auth)
+        down = c.post("/v1/bite/summary", json={"Body": LONG, "Wait": True}, headers=auth)
         assert down.status_code == 503 and down.get_json()["Data"]["code"] == "unavailable"
     finally:
         app.extensions["bite"].queue.stop()
@@ -384,7 +400,7 @@ def test_wait_requires_token_and_maps_errors():
 
 def test_wait_works_without_background_worker():
     app = create_app(Settings(), ScriptedClient([GOOD]), start_worker=False)
-    r = app.test_client().post("/v1/bite/jobs", json={"Title": "Plant", "Body": LONG, "Wait": True})
+    r = app.test_client().post("/v1/bite/summary", json={"Title": "Plant", "Body": LONG, "Wait": True})
     assert r.status_code == 200
     data = r.get_json()["Data"]
     assert data["Status"] == "succeeded" and data["Result"]["Headline"] == "Plant"
