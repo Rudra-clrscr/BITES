@@ -1,0 +1,393 @@
+"""Saving a Bite straight into the BONC SQL Server database (POST /v1/bite/draft/save).
+
+Written to store a Bite exactly as the backend's own POST /api/bites does (Bites-Glance-API.md,
+section 6, and the Staging data read 2026-12-15):
+
+    dbo.Bites          one row. BiteId is made here (the column has no default); counters,
+                       IsDeleted and CreatedAt come from the column defaults. KeyPoints is a JSON
+                       list, or NULL when there are none. TaglineStyle/X/Y only with a Tagline;
+                       X and Y are decimal(4,3), -1 to 1.
+    dbo.Hashtags       one shared row per tag, lower case without "#"; UsageCount + 1 per use.
+                       No unique index on Name, so the lookup holds a range lock (UPDLOCK,
+                       HOLDLOCK): two Bites saving the same new tag at once cannot make it twice.
+    dbo.HashtagUsages  one row per tag of the Bite, EntityType 'bite'.
+
+Everything is one transaction: a Bite is saved whole or not at all.
+
+What it does NOT do, unlike the backend: @mentions (BiteGlanceMentions) and their notifications.
+
+Deleting (BiteStore.delete) is the backend's soft delete: IsDeleted = 1 and DeletedAt, only by
+the author or an admin. Nothing else of a saved Bite is ever changed.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import uuid
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
+
+from app.config import DbSettings
+from app.textlen import length
+
+log = logging.getLogger("bite.store")
+
+TITLE_MAX = 150
+SUMMARY_MAX = 750            # the Bite rule (app/textlen.py): spaces not counted
+TAGLINE_MAX = 60
+KEY_POINTS_MAX = 3
+KEY_POINT_MAX = 100
+IMAGE_URL_MAX = 1000
+LOCATION_MAX = 200
+HASHTAGS_MAX = 30
+HASHTAG_MAX = 100
+TAGLINE_STYLES = ("sunny", "light", "dark", "brand")
+BACKGROUNDS = ("ocean", "sunset", "forest", "royal", "teal", "night")
+FONTS = ("serif", "mono", "hand", "casual", "condensed")
+# What a SourceType may be called -> how it is stored, and where its writer is found.
+SOURCE_TYPES = {"article": "Article", "networkarticle": "Article", "network_article": "Article",
+                "quick bonc": "Quick BONC", "quickbonc": "Quick BONC", "post": "Quick BONC",
+                "group_post": "Quick BONC", "grouppost": "Quick BONC"}
+_HASHTAG_IN_TEXT = re.compile(r"#([\wऀ-෿]+)", re.UNICODE)
+
+
+class SaveRefused(Exception):
+    def __init__(self, status: int, message: str, field: str | None = None, code: str = "invalid_field"):
+        super().__init__(message)
+        self.status, self.message, self.field, self.code = status, message, field, code
+
+
+def _units(text: str) -> int:
+    """Length as SQL Server's nvarchar counts it: UTF-16 code units, spaces included."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _text(body: dict, name: str) -> str | None:
+    value = body.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise SaveRefused(400, f"{name} must be text.", name)
+    return value.strip() or None
+
+
+def _choice(body: dict, name: str, allowed: tuple) -> str | None:
+    value = _text(body, name)
+    if value is None:
+        return None
+    if value.lower() not in allowed:
+        raise SaveRefused(400, f"{name} must be one of: {', '.join(allowed)}.", name)
+    return value.lower()
+
+
+def _position(body: dict, name: str) -> Decimal | None:
+    value = body.get(name)
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SaveRefused(400, f"{name} must be a number between -1 and 1.", name)
+    if not -1 <= value <= 1:
+        raise SaveRefused(400, f"{name} must be between -1 and 1.", name)
+    return Decimal(str(value)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+
+def _guid(value, name: str) -> str | None:
+    if value in (None, ""):
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        raise SaveRefused(400, f"{name} must be a GUID.", name) from None
+
+
+@dataclass
+class BiteRow:
+    title: str
+    summary: str
+    tagline: str | None = None
+    tagline_style: str | None = None
+    tagline_x: Decimal | None = None
+    tagline_y: Decimal | None = None
+    key_points: list[str] = field(default_factory=list)
+    image_url: str | None = None
+    background: str | None = None
+    font: str | None = None
+    location: str | None = None
+    hashtags: list[str] = field(default_factory=list)
+    source_post_id: str | None = None
+    source_type: str | None = None   # Article | Quick BONC | None: look in articles, then posts
+
+
+def parse(body: dict) -> BiteRow:
+    """The request, checked by the backend's rules and with its messages. Raises SaveRefused."""
+    title = _text(body, "Title")
+    if not title:
+        raise SaveRefused(400, "Title is required.", "Title")
+    if _units(title) > TITLE_MAX:
+        raise SaveRefused(400, f"Title can be at most {TITLE_MAX} characters.", "Title")
+    summary = _text(body, "Summary")
+    if not summary:
+        raise SaveRefused(400, "Summary is required.", "Summary")
+    if length(summary) > SUMMARY_MAX:
+        raise SaveRefused(400, f"Summary can be at most {SUMMARY_MAX} characters.", "Summary")
+    tagline = _text(body, "Tagline")
+    if tagline and _units(tagline) > TAGLINE_MAX:
+        raise SaveRefused(400, f"Tagline can be at most {TAGLINE_MAX} characters.", "Tagline")
+    style = _choice(body, "TaglineStyle", TAGLINE_STYLES)
+    x, y = _position(body, "TaglineX"), _position(body, "TaglineY")
+
+    points = body.get("KeyPoints") or []
+    if not isinstance(points, list) or not all(isinstance(p, str) for p in points):
+        raise SaveRefused(400, "KeyPoints must be a list of text.", "KeyPoints")
+    points = [p.strip() for p in points if p.strip()]
+    if len(points) > KEY_POINTS_MAX:
+        raise SaveRefused(400, f"A Bite can have at most {KEY_POINTS_MAX} key points.", "KeyPoints")
+    if any(_units(p) > KEY_POINT_MAX for p in points):
+        raise SaveRefused(400, f"A key point can be at most {KEY_POINT_MAX} characters.", "KeyPoints")
+
+    image = _text(body, "ImageUrl")
+    if image:
+        if not (image.lower().startswith(("https://", "http://")) or image.startswith("/uploads/")):
+            raise SaveRefused(400, "ImageUrl must be an uploaded photo path or an https link.", "ImageUrl")
+        if len(image) > IMAGE_URL_MAX:
+            raise SaveRefused(400, "ImageUrl is too long.", "ImageUrl")
+    location = _text(body, "Location")
+    if location and _units(location) > LOCATION_MAX:
+        raise SaveRefused(400, f"Location can be at most {LOCATION_MAX} characters.", "Location")
+
+    given = body.get("Hashtags") or []
+    if not isinstance(given, list) or not all(isinstance(t, str) for t in given):
+        raise SaveRefused(400, "Hashtags must be a list of text.", "Hashtags")
+    tags: list[str] = []
+    for raw in [*given, *_HASHTAG_IN_TEXT.findall(summary)]:   # #words in the Summary count too
+        tag = raw.strip().lstrip("#").strip().lower()
+        if not tag:
+            continue
+        if _units(tag) > HASHTAG_MAX:
+            raise SaveRefused(400, f"A hashtag can be at most {HASHTAG_MAX} characters.", "Hashtags")
+        if tag not in tags:
+            tags.append(tag)
+    if len(tags) > HASHTAGS_MAX:
+        raise SaveRefused(400, f"At most {HASHTAGS_MAX} hashtags.", "Hashtags")
+
+    source_id = _guid(body.get("SourcePostId"), "SourcePostId")
+    source_type = None
+    raw_type = _text(body, "SourceType")
+    if source_id and raw_type:
+        source_type = SOURCE_TYPES.get(raw_type.lower())
+        if source_type is None:
+            raise SaveRefused(400, "SourceType must be Article or Quick BONC.", "SourceType")
+    return BiteRow(title=title, summary=summary, tagline=tagline,
+                   tagline_style=style if tagline else None,
+                   tagline_x=x if tagline else None, tagline_y=y if tagline else None,
+                   key_points=points, image_url=image, background=_choice(body, "Background", BACKGROUNDS),
+                   font=_choice(body, "Font", FONTS), location=location, hashtags=tags,
+                   source_post_id=source_id, source_type=source_type)
+
+
+# One batch, one trip to the database: the checks, then the Bite and its hashtags in one
+# transaction (XACT_ABORT: any error undoes all of it). Errors 50001/50002 are its own refusals.
+# The hashtag statements are left out when the Bite has none.
+_SAVE_SQL = """
+SET NOCOUNT ON; SET XACT_ABORT ON;
+DECLARE @bite uniqueidentifier = %s, @author uniqueidentifier = %s, @src uniqueidentifier = %s, @kind nvarchar(20) = %s;
+DECLARE @srcType nvarchar(20) = NULL, @srcAuthor uniqueidentifier = NULL;
+IF NOT EXISTS (SELECT 1 FROM dbo.BoncUser WHERE UserRowId = @author AND ISNULL(IsActive, 1) = 1 AND ISNULL(IsDeleted, 0) = 0)
+    THROW 50001, 'member_not_active', 1;
+IF @src IS NOT NULL
+BEGIN
+    IF @kind IS NULL OR @kind = N'Article'
+    BEGIN
+        SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Article' FROM dbo.Articles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+        IF @srcType IS NULL
+            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Article' FROM dbo.NetworkArticles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+    END
+    IF @srcType IS NULL AND (@kind IS NULL OR @kind = N'Quick BONC')
+    BEGIN
+        SELECT TOP 1 @srcAuthor = UserRowId, @srcType = N'Quick BONC' FROM dbo.Posts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+        IF @srcType IS NULL
+            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Quick BONC' FROM dbo.GroupPosts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+    END
+    IF @srcType IS NULL THROW 50002, 'source_not_found', 1;
+END
+DECLARE @tags TABLE (Name nvarchar(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
+{tags_insert}
+DECLARE @created TABLE (CreatedAt datetime2);
+BEGIN TRANSACTION;
+INSERT INTO dbo.Bites (BiteId, AuthorId, Title, Summary, Tagline, TaglineStyle, TaglineX, TaglineY, KeyPoints,
+                       ImageUrl, Background, Font, Location, SourcePostId, SourceType, SourceAuthorId)
+OUTPUT INSERTED.CreatedAt INTO @created
+VALUES (@bite, @author, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, @src, @srcType, @srcAuthor);
+{tags_write}
+{finish};
+SELECT CreatedAt, @srcType, @srcAuthor FROM @created;
+"""
+# A tag already in dbo.Hashtags (the oldest row of that name, as there is no unique index) is
+# counted once more; a new one is added with 1. Range locks keep two saves from adding it twice.
+_TAGS_WRITE = """
+UPDATE dbo.Hashtags SET UsageCount = UsageCount + 1
+WHERE Id IN (SELECT MIN(x.Id) FROM dbo.Hashtags x WITH (UPDLOCK, HOLDLOCK) JOIN @tags t ON x.Name = t.Name GROUP BY t.Name);
+INSERT INTO dbo.Hashtags (Name, UsageCount)
+SELECT t.Name, 1 FROM @tags t
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Hashtags x WITH (UPDLOCK, HOLDLOCK) WHERE x.Name = t.Name);
+INSERT INTO dbo.HashtagUsages (HashtagId, EntityType, EntityId)
+SELECT MIN(x.Id), 'bite', @bite FROM dbo.Hashtags x JOIN @tags t ON x.Name = t.Name GROUP BY t.Name;
+"""
+# Deleting: only a live Bite, only by its author (or an admin); the UPDATE's own condition
+# makes two deletes at once harmless - the second finds nothing to change.
+_DELETE_SQL = """
+SET NOCOUNT ON; SET XACT_ABORT ON;
+DECLARE @bite uniqueidentifier = %s, @member uniqueidentifier = %s, @admin bit = %s, @owner uniqueidentifier;
+SELECT @owner = AuthorId FROM dbo.Bites WHERE BiteId = @bite AND IsDeleted = 0;
+IF @owner IS NULL THROW 50003, 'bite_not_found', 1;
+IF @owner <> @member AND @admin = 0 THROW 50004, 'not_the_author', 1;
+UPDATE dbo.Bites SET IsDeleted = 1, DeletedAt = SYSUTCDATETIME() WHERE BiteId = @bite AND IsDeleted = 0;
+IF @@ROWCOUNT = 0 THROW 50003, 'bite_not_found', 1;
+SELECT 1;
+"""
+# The batches' own refusals (THROW 5000x) -> (HTTP status, the backend's message, field).
+_REFUSALS = {
+    "member_not_active": (403, "This member cannot post Bites (not found or not active).", None),
+    "source_not_found": (404, "The original post or article was not found.", "SourcePostId"),
+    "bite_not_found": (404, "Bite not found.", None),
+    "not_the_author": (403, "Only the author can delete this Bite.", None),
+}
+IDLE_RECONNECT_SEC = 300   # a connection unused this long is opened again rather than trusted
+
+
+class BiteStore:
+    """Writes Bites. Keeps ONE connection open between saves and sends each save as one batch:
+    from a laptop in India a connect costs 3-5 s and every trip 0.1-0.9 s (measured 2026-12-15),
+    so the first version (a connect + ~15 trips per save) took 17 s. Saves take turns on it."""
+
+    def __init__(self, db: DbSettings, connect=None, clock=None):
+        import time
+        self.db = db
+        self._connect = connect or self._pymssql
+        self._clock = clock or time.monotonic
+        self._widths: dict[str, int] | None = None
+        self._conn = None
+        self._used = 0.0
+        self._lock = threading.Lock()
+
+    def _pymssql(self):
+        import pymssql   # only needed when the database is configured
+        return pymssql.connect(server=self.db.server, port=self.db.port, user=self.db.user,
+                               password=self.db.password or "", database=self.db.database,
+                               login_timeout=self.db.timeout_sec, timeout=self.db.timeout_sec,
+                               charset="UTF-8", tds_version="7.4", autocommit=True)
+
+    def _drop(self):
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._conn = None
+
+    def _connection(self):
+        """(connection, fresh). Call with the lock held."""
+        if self._conn is not None and self._clock() - self._used > IDLE_RECONNECT_SEC:
+            self._drop()
+        if self._conn is None:
+            self._conn = self._connect()
+            return self._conn, True
+        return self._conn, False
+
+    def _check_widths(self, cur, row: BiteRow, key_points: str | None) -> None:
+        """dbo.Bites' text column sizes are read once (Staging and Prod differ: Summary 1000 /
+        750), so a Bite too long for them is refused clearly instead of failing in SQL Server."""
+        if self._widths is None:
+            cur.execute("SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS "
+                        "WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'Bites' AND CHARACTER_MAXIMUM_LENGTH IS NOT NULL")
+            self._widths = {str(name): int(width) for name, width in cur.fetchall()}
+        for column, value in (("Title", row.title), ("Summary", row.summary), ("KeyPoints", key_points),
+                              ("Location", row.location), ("ImageUrl", row.image_url), ("Tagline", row.tagline)):
+            if value and column in self._widths and _units(value) > self._widths[column]:
+                raise SaveRefused(400, f"{column} is {_units(value)} database characters, more than the "
+                                  f"dbo.Bites.{column} column holds ({self._widths[column]}). The column has to "
+                                  "be made wider for this Bite.", column, code="too_long_for_database")
+
+    def warm(self) -> None:
+        """Connect and read the column sizes now, so the first author to post doesn't wait for
+        it (a connect is 3-5 s from far away). Called in the background at start; a failure is
+        only logged - the next save tries again."""
+        try:
+            with self._lock:
+                conn, _ = self._connection()
+                self._check_widths(conn.cursor(), BiteRow(title="", summary=""), None)
+                self._used = self._clock()
+            log.info("bite store: connected to %s", self.db.database)
+        except Exception as e:  # noqa: BLE001
+            with self._lock:
+                self._drop()
+            log.warning("bite store: could not connect at start (%s); will retry on the first save", type(e).__name__)
+
+    def _run(self, sql: str, params: tuple, before=None) -> tuple:
+        """Run one batch on the kept connection and return its one result row. The batch's own
+        refusals (THROW 5000x) become SaveRefused. A kept connection the server has since closed
+        is replaced and the batch sent once more: each batch is all-or-nothing, so a failed
+        attempt has changed nothing."""
+        with self._lock:
+            for attempt in (1, 2):
+                conn, fresh = self._connection()
+                try:
+                    cur = conn.cursor()
+                    if before:
+                        before(cur)
+                    cur.execute(sql, params)
+                    result = cur.fetchone()
+                    self._used = self._clock()
+                    return result
+                except SaveRefused:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    refusal = next((code for code in _REFUSALS if code in str(e)), None)
+                    if refusal:
+                        self._used = self._clock()
+                        status, message, field_name = _REFUSALS[refusal]
+                        raise SaveRefused(status, message, field_name, code=refusal) from None
+                    self._drop()
+                    if fresh or attempt == 2:
+                        raise
+                    log.info("bite store: the kept connection failed (%s); reconnecting", type(e).__name__)
+
+    def delete(self, member_id: str, bite_id: str, *, admin: bool = False) -> None:
+        """Delete a Bite the way the backend does: it is hidden (IsDeleted = 1, DeletedAt = now),
+        not removed; its hashtag links and counts stay. Only its author may, or an admin.
+        Raises SaveRefused: 404 bite_not_found (unknown or already deleted), 403 not_the_author."""
+        self._run(_DELETE_SQL, (bite_id, member_id, 1 if admin else 0))
+        log.info("bite %s deleted by %s%s", bite_id, member_id, " (admin)" if admin else "")
+
+    def save(self, author_id: str, row: BiteRow, *, dry_run: bool = False) -> dict:
+        """Insert the Bite and its hashtags in one transaction. Returns the saved Bite, shaped
+        like the backend's Bite object. Raises SaveRefused, or the driver's error.
+        `dry_run`: do all of it, then roll it back - nothing is kept (for checking a database)."""
+        bite_id = str(uuid.uuid4())
+        key_points = json.dumps(row.key_points, ensure_ascii=False) if row.key_points else None
+        tags_insert = ("INSERT INTO @tags (Name) VALUES " + ", ".join(["(%s)"] * len(row.hashtags)) + ";"
+                       if row.hashtags else "")
+        sql = _SAVE_SQL.format(tags_insert=tags_insert, tags_write=_TAGS_WRITE if row.hashtags else "",
+                               finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
+        params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags,
+                  row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
+                  key_points, row.image_url, row.background, row.font, row.location)
+        created, source_type, source_author = self._run(
+            sql, params, before=lambda cur: self._check_widths(cur, row, key_points))
+        log.info("bite %s %s for member %s (%d hashtags)", bite_id, "checked (dry run)" if dry_run else "saved",
+                 author_id, len(row.hashtags))
+        return {
+            "BiteId": bite_id, "Title": row.title, "Summary": row.summary, "Tagline": row.tagline,
+            "TaglineStyle": row.tagline_style,
+            "TaglineX": float(row.tagline_x) if row.tagline_x is not None else None,
+            "TaglineY": float(row.tagline_y) if row.tagline_y is not None else None,
+            "KeyPoints": row.key_points, "ImageUrl": row.image_url, "Background": row.background, "Font": row.font,
+            "Location": row.location, "Hashtags": sorted(row.hashtags), "SourcePostId": row.source_post_id,
+            "SourceType": source_type, "SourceAuthorId": str(source_author).lower() if source_author else None,
+            "AuthorId": author_id,
+            "CreatedAt": created.isoformat() + "Z" if hasattr(created, "isoformat") else str(created),
+            "Views": 0, "Likes": 0, "CommentsCount": 0, "RepostsCount": 0,
+            "IsLiked": False, "IsSaved": False, "IsReposted": False, "IsMine": True,
+        }

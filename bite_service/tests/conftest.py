@@ -12,7 +12,9 @@ CONTRACTS = ROOT.parent / "contracts"
 def _ignore_developer_env(monkeypatch):
     """Keep the suite independent of bite_service/.env, as the moderation suite does: a
     SERVICE_TOKEN or LLM_BASE_URL a developer keeps there must not leak into the tests."""
-    for name in ("SERVICE_TOKEN", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "BITE_SETTINGS", "DEMO_PAGE"):
+    for name in ("SERVICE_TOKEN", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "BITE_SETTINGS", "DEMO_PAGE",
+                 "BONC_BACKEND_URL",
+                 "BITE_DB_SERVER", "BITE_DB_PORT", "BITE_DB_NAME", "BITE_DB_USER", "BITE_DB_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
 
 

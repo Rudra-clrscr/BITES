@@ -8,3 +8,6 @@ data/
 *.gguf
 # Design screenshots of the BONC app (unreleased screens): kept local.
 design/
+
+# SQL Server result exports (data from the BONC databases): never committed
+db/Results*.csv

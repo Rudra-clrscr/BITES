@@ -1,9 +1,10 @@
 """A finished Bite, shaped as the body of the BONC backend's `POST /api/bites` (create a Bite).
 
-This service does not save Bites: the frontend saves one by sending `Data.BitePost` from
-POST /v1/bite/draft to the backend's `POST /api/bites`, with the member's own token, after
-adding what only the app knows (Background, Font, Tagline and its style and position, ImageUrl,
-Location, Mentions / MentionUserIds). The backend's rules (Bites-Glance-API.md, section 6):
+When the author posts, the frontend sends `Data.BitePost` from POST /v1/bite/draft, with their
+edits and what only the app knows (Background, Font, Tagline and its style and position,
+ImageUrl, Location), to POST /v1/bite/draft/save, which writes it to the BONC database
+(app/bite_store.py). The same body also works for the backend's own `POST /api/bites`. The
+rules (Bites-Glance-API.md, section 6):
 
     Title          required, at most 150 characters
     Summary        required, at most 750
