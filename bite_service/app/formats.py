@@ -33,7 +33,12 @@ import regex
 from app.hashtags import MAX_HASHTAGS
 
 BULLET = "•"
-DEFAULT_FORMAT = "brief"
+# The format a request gets when it names none (user decided 2026-12-15: Brief + Highlights,
+# on /v1/bite/summary and /v1/bite/draft alike, short articles included).
+DEFAULT_FORMAT = "brief_highlights"
+# One paragraph: the only shape an article can be used in as it is, so the short-article path
+# (Summarizer.original_if_short) is taken only when a request asks for it by name.
+PARAGRAPH_FORMAT = "brief"
 MAX_POINTS = 7
 # A point sharing this much of its words with an earlier line is a repeat and is dropped. A 2B
 # model sometimes loops on a point, more in Indic languages: qwen3.5:2b wrote the same Bengali

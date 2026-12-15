@@ -72,7 +72,7 @@ def test_advanced_asks_for_facts_first_with_more_input_and_output():
     # More of the article than a normal Bite gets.
     plain, _ = make([json.dumps({"headline": "H", "summary": FACTUAL, "key_terms": ["Pune"],
                                  "hashtags": ["#Pune"]})])
-    plain.summarize(Article(title="Pune Pumps pilot", body=BODY))
+    plain.summarize(Article(title="Pune Pumps pilot", body=BODY, format="brief"))
     assert len(user) > len(plain.client.calls[0][1]["content"]) + 500
     assert plain.client.schemas[0]["properties"].keys().isdisjoint({"facts"})
     # The facts stream as events before the headline starts.
@@ -128,7 +128,7 @@ def test_facts_the_author_asks_for_are_required_and_checked():
     with_it = FACTUAL
     without = FACTUAL.replace(" across 3,400 impellers", "")
     s, client = make([answer(without), answer(with_it)])
-    a = Article(title="Pune Pumps pilot", body=BODY, include_facts=tuple(asked))   # implies Advanced
+    a = Article(title="Pune Pumps pilot", body=BODY, include_facts=tuple(asked), format="brief")   # implies Advanced
     events = []
     r = s.summarize(a, on_event=lambda k, d: events.append((k, d)))
     user = client.calls[0][1]["content"]
@@ -159,10 +159,10 @@ def test_a_bulleted_bite_gets_a_still_missing_asked_fact_as_its_own_point():
 def test_api_takes_include_facts_as_its_own_job():
     app, c = make_app([answer(FACTUAL), answer(FACTUAL)])
     try:
-        bad = c.post("/v1/bite/summary", json={"Body": BODY, "IncludeFacts": "14 days"})
+        bad = c.post("/v1/bite/summary", json={"Format": "brief", "Body": BODY, "IncludeFacts": "14 days"})
         assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "IncludeFacts"
-        a = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "8", "Advanced": True}).get_json()["Data"]
-        b = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "8",
+        a = c.post("/v1/bite/summary", json={"Format": "brief", "Body": BODY, "ContentId": "8", "Advanced": True}).get_json()["Data"]
+        b = c.post("/v1/bite/summary", json={"Format": "brief", "Body": BODY, "ContentId": "8",
                                           "IncludeFacts": ["target of 10 days"]}).get_json()["Data"]
         assert a["JobId"] != b["JobId"] and b["Advanced"] is True
         assert b["IncludeFacts"] == ["target of 10 days"]
@@ -220,10 +220,10 @@ def make_app(answers):
 def test_api_takes_advanced_and_keeps_it_a_separate_job():
     app, c = make_app([answer(FACTUAL)])
     try:
-        bad = c.post("/v1/bite/summary", json={"Body": BODY, "Advanced": "yes"})
+        bad = c.post("/v1/bite/summary", json={"Format": "brief", "Body": BODY, "Advanced": "yes"})
         assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "Advanced"
-        a = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "7", "Advanced": True}).get_json()["Data"]
-        b = c.post("/v1/bite/summary", json={"Body": BODY, "ContentId": "7"}).get_json()["Data"]
+        a = c.post("/v1/bite/summary", json={"Format": "brief", "Body": BODY, "ContentId": "7", "Advanced": True}).get_json()["Data"]
+        b = c.post("/v1/bite/summary", json={"Format": "brief", "Body": BODY, "ContentId": "7"}).get_json()["Data"]
         assert a["JobId"] != b["JobId"] and a["Advanced"] is True and b["Advanced"] is False
         s = c.get("/v1/bite/settings").get_json()["Data"]
         assert s["advanced"]["label"] == "Advanced Bite" and s["advanced"]["min_figures"] == 5

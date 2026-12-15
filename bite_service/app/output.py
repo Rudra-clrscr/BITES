@@ -19,11 +19,11 @@ from dataclasses import dataclass
 
 import regex
 
-from app.formats import DEFAULT_FORMAT, FORMATS, Format
+from app.formats import FORMATS, PARAGRAPH_FORMAT, Format
 from app.textlen import keep_first_emoji
 
-# The default format's schema, kept under its old name.
-SUMMARY_SCHEMA: dict = FORMATS[DEFAULT_FORMAT].schema()
+# The one-paragraph format's schema, kept under its old name.
+SUMMARY_SCHEMA: dict = FORMATS[PARAGRAPH_FORMAT].schema()
 
 FIELDS = ("headline", "summary")
 
@@ -61,7 +61,7 @@ def parse(raw: str, fmt: Format | None = None, headline: bool = True) -> ModelOu
     Codes: `empty_output`, `invalid_json`, `not_an_object`, `missing_field`, `wrong_type`,
     `empty_field`.
     """
-    fmt = fmt or FORMATS[DEFAULT_FORMAT]
+    fmt = fmt or FORMATS[PARAGRAPH_FORMAT]   # the service always names one; this is for direct callers
     if not raw or not raw.strip():
         raise OutputError("empty_output", "the model returned nothing")
     text = _FENCE.sub("", raw.strip())
@@ -282,7 +282,7 @@ class StreamReader:
     """
 
     def __init__(self, fmt: Format | None = None):
-        self.fmt = fmt or FORMATS[DEFAULT_FORMAT]
+        self.fmt = fmt or FORMATS[PARAGRAPH_FORMAT]
         self.fields = FIELDS
         self.buffer = ""
         self._sent: dict[str, str] = {f: "" for f in FIELDS}

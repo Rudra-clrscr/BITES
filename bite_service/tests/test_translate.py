@@ -52,14 +52,14 @@ def test_a_bite_reports_the_language_the_model_named():
     s, client = summarizer([json.dumps({"language": "French", "headline": "Nouvelle usine à Lyon",
                                         "summary": "Nous avons ouvert notre deuxième usine à Lyon en mars 2026."})])
     s.settings.retries.lengthen = 0
-    r = s.summarize(Article(title="", body=FRENCH))
+    r = s.summarize(Article(title="", body=FRENCH, format="brief"))
     assert (r.Language, r.LanguageName) == ("fr", "French")
     assert list(client.schemas[0]["properties"])[-1] == "language"     # after the text: see formats.py
 
 
 def test_a_short_article_gets_its_language_from_the_tags_call():
     s, _ = summarizer([json.dumps({"language": "Hindi", "key_terms": ["इंदौर"], "hashtags": ["#इंदौर"]})])
-    r = s.summarize(Article(title="भर्ती", body="हमने इंदौर में नई यूनिट शुरू की है। आवेदन 30 नवंबर तक करें।"))
+    r = s.summarize(Article(title="भर्ती", body="हमने इंदौर में नई यूनिट शुरू की है। आवेदन 30 नवंबर तक करें।", format="brief"))
     assert r.Source == "original" and (r.Language, r.LanguageName) == ("hi", "Hindi")
 
 

@@ -26,7 +26,7 @@ def make(answers, **limits):
 
 
 def article(body=LONG_BODY, title=""):
-    return Article(title=title, body=body)
+    return Article(title=title, body=body, format="brief")
 
 
 def test_happy_path_streams_and_returns_a_valid_bite():
@@ -177,7 +177,7 @@ def test_a_bite_in_the_wrong_script_is_rewritten_in_the_articles_language():
     s, client = make([english, fixed])
     s.settings.retries.language = 1
     events = []
-    r = s.summarize(Article(title="", body=hindi), on_event=lambda k, d: events.append((k, d)))
+    r = s.summarize(Article(title="", body=hindi, format="brief"), on_event=lambda k, d: events.append((k, d)))
     assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
     assert "Hindi, written in Devanagari script" in client.calls[1][-1]["content"]
     assert r.Script == "devanagari" and r.Summary.startswith("हमने")
@@ -185,7 +185,7 @@ def test_a_bite_in_the_wrong_script_is_rewritten_in_the_articles_language():
     # Still wrong after the retry: the first answer is kept, and flagged.
     s, _ = make([english, english])
     s.settings.retries.language = 1
-    r = s.summarize(Article(title="", body=hindi))
+    r = s.summarize(Article(title="", body=hindi, format="brief"))
     assert r.Attempts == 2 and any(w["Code"] == "script_mismatch" for w in r.Warnings)
 
 

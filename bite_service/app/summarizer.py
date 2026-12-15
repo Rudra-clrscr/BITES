@@ -44,7 +44,8 @@ from app.config import Prompts, Settings
 from app.facts import check as check_facts
 from app.facts import figure_facts, left_out
 from app.facts import numbers as _numbers
-from app.formats import BULLET, DEFAULT_FORMAT, MAX_KEY_TERMS, TAGS_ONLY_SCHEMA, Format, get_format
+from app.formats import (BULLET, DEFAULT_FORMAT, MAX_KEY_TERMS, PARAGRAPH_FORMAT, TAGS_ONLY_SCHEMA, Format,
+                         get_format)
 from app.hashtags import from_text as hashtags_in_text
 from app.hashtags import KEY_TERM_HASHTAGS, MAX_HASHTAGS
 from app.hashtags import normalize as normalize_hashtags
@@ -459,13 +460,14 @@ class Summarizer:
     # -- the short path --------------------------------------------------------------------
 
     def original_if_short(self, article: Article):
-        """The author's own text as the Bite when it already fits and the format is the
-        default paragraph, else None. Raises SummaryFailed("empty_article") for an article
-        with no text, whatever the format."""
+        """The author's own text as the Bite when it already fits and the request asked for the
+        one-paragraph format (`brief`) by name, else None: the default (Brief + Highlights) has
+        a shape the original text does not, so the model writes it. Raises
+        SummaryFailed("empty_article") for an article with no text, whatever the format."""
         prep = prepare(article.title, article.body, self.settings.input, article.body_format)
         if not prep.plain_body.strip():
             raise SummaryFailed("empty_article", "the article has no text to summarize")
-        if (article.format or DEFAULT_FORMAT) != DEFAULT_FORMAT:
+        if (article.format or DEFAULT_FORMAT) != PARAGRAPH_FORMAT:
             return None
         body = " ".join(prep.plain_body.split())
         if self._len(body) > self.settings.limits.max_chars:
@@ -474,6 +476,7 @@ class Summarizer:
         hcut = self._cut(headline_src, self.settings.limits.headline_max_chars)
         warnings = [{"Code": "headline_cut", "Values": []}] if prep.title and hcut.how != "none" else []
         return self._result(headline=hcut.text, summary=body, source="original", attempts=0,
+                            fmt=PARAGRAPH_FORMAT,
                             hashtags=hashtags_in_text(prep.plain_body),
                             cut="none", input_truncated=False, warnings=warnings, completions=[],
                             model=None, prompt_version=None, language=resolve(None, prep.plain_body),

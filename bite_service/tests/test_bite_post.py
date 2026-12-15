@@ -15,7 +15,7 @@ def test_wait_returns_the_bite_and_its_post_body():
     app, _ = make_app([TAGGED])
     c = app.test_client()
     try:
-        r = c.post("/v1/bite/draft", json={"Body": LONG, "ContentId": GUID.upper(),
+        r = c.post("/v1/bite/draft", json={"Format": "brief", "Body": LONG, "ContentId": GUID.upper(),
                                             "SourceType": "post", "Wait": True})
         assert r.status_code == 200
         data = r.get_json()["Data"]
@@ -30,7 +30,7 @@ def test_wait_returns_the_bite_and_its_post_body():
 
 def test_queued_job_is_followed_under_create(app_client):
     c, _ = app_client
-    r = c.post("/v1/bite/draft", json={"Body": LONG, "ContentId": 5})
+    r = c.post("/v1/bite/draft", json={"Format": "brief", "Body": LONG, "ContentId": 5})
     assert r.status_code == 202
     data = r.get_json()["Data"]
     job_id = data["JobId"]
@@ -47,7 +47,7 @@ def test_queued_job_is_followed_under_create(app_client):
 
 def test_the_summary_api_is_unchanged(app_client):
     c, _ = app_client
-    r = c.post("/v1/bite/summary", json={"Body": LONG, "Wait": True})
+    r = c.post("/v1/bite/summary", json={"Format": "brief", "Body": LONG, "Wait": True})
     data = r.get_json()["Data"]
     assert "BitePost" not in data
     assert "BitePost" not in c.get(f"/v1/bite/summary/{data['JobId']}").get_json()["Data"]
@@ -55,7 +55,7 @@ def test_the_summary_api_is_unchanged(app_client):
 
 def test_bad_request_is_refused_like_the_summary_api(app_client):
     c, _ = app_client
-    r = c.post("/v1/bite/draft", json={"Body": ""})
+    r = c.post("/v1/bite/draft", json={"Format": "brief", "Body": ""})
     assert r.status_code == 400 and r.get_json()["Data"]["code"] == "invalid_field"
 
 

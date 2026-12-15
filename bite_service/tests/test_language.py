@@ -96,7 +96,7 @@ def test_a_tamil_bite_in_english_is_rewritten_in_tamil():
     tamil = answer("புதிய ஆலை", "2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் தொடங்கினோம்.")
     s, client = make([english, tamil])
     events = []
-    r = s.summarize(Article(title="", body=TAMIL), on_event=lambda k, d: events.append((k, d)))
+    r = s.summarize(Article(title="", body=TAMIL, format="brief"), on_event=lambda k, d: events.append((k, d)))
     assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
     assert "Tamil, written in Tamil script" in client.calls[1][-1]["content"]
     assert r.Script == "tamil" and r.Language == "ta"
@@ -108,7 +108,7 @@ def test_hashtags_come_from_the_key_terms_when_the_model_translated_them_all():
     s, _ = make([json.dumps({"headline": "দার্জিলিং চা", "summary": "দার্জিলিং চা এখন সরাসরি ইউরোপে যায়।",
                              "key_terms": ["দার্জিলিং", "ইউরোপ", "রপ্তানি", "Mars"],
                              "hashtags": ["#DargilingChai", "#ExportBusiness"]})])
-    r = s.summarize(Article(title="", body=bengali))
+    r = s.summarize(Article(title="", body=bengali, format="brief"))
     assert r.KeyTerms == ["দার্জিলিং", "ইউরোপ", "রপ্তানি"]
     assert r.Hashtags == ["#দার্জিলিং", "#ইউরোপ", "#রপ্তানি"]
 
@@ -116,14 +116,14 @@ def test_hashtags_come_from_the_key_terms_when_the_model_translated_them_all():
 def test_the_system_prompt_asks_for_the_articles_own_language():
     s, client = make([answer("नया प्लांट", "GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला। "
                                            "इसमें 120 लोग काम करते हैं और रोज़ 4.5 टन पैकेजिंग बनती है।")])
-    r = s.summarize(Article(title="", body=HINDI))
+    r = s.summarize(Article(title="", body=HINDI, format="brief"))
     assert "Write in the SAME language and script as the article, never translate" in client.calls[0][0]["content"]
     assert r.Language == "hi" and r.Script == "devanagari" and r.Attempts == 1
 
 
 def test_a_short_article_reports_its_language():
     s, _ = make([json.dumps({"key_terms": ["इंदौर"], "hashtags": ["#इंदौर"]})])
-    r = s.summarize(Article(title="भर्ती", body="हमने इंदौर में नई यूनिट शुरू की है। आवेदन 30 नवंबर तक करें।"))
+    r = s.summarize(Article(title="भर्ती", body="हमने इंदौर में नई यूनिट शुरू की है। आवेदन 30 नवंबर तक करें।", format="brief"))
     assert r.Source == "original" and r.Language == "hi"
 
 
@@ -132,7 +132,7 @@ def test_an_english_headline_on_a_hindi_bite_is_retried():
     fixed = answer("पुणे में GreenPack का दूसरा प्लांट", "GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला।")
     s, _ = make([first, fixed])
     events = []
-    r = s.summarize(Article(title="", body=HINDI), on_event=lambda k, d: events.append((k, d)))
+    r = s.summarize(Article(title="", body=HINDI, format="brief"), on_event=lambda k, d: events.append((k, d)))
     assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
     assert r.Headline.startswith("पुणे") and not any(w["Code"] == "script_mismatch" for w in r.Warnings)
 
@@ -203,7 +203,7 @@ def test_a_hinglish_bite_in_english_is_rewritten_in_hinglish():
     s, client = make([answer("TechFab opens a new CNC unit", ENGLISH_BITE),
                       answer("TechFab ka naya CNC unit", HINGLISH_BITE)])
     events = []
-    r = s.summarize(Article(title="", body=HINGLISH), on_event=lambda k, d: events.append((k, d)))
+    r = s.summarize(Article(title="", body=HINGLISH, format="brief"), on_event=lambda k, d: events.append((k, d)))
     assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
     # A fresh attempt from the article, not a follow-up: the English answer is not in it, and the
     # original request carries a reminder of the article's language.
@@ -218,7 +218,7 @@ def test_a_hinglish_bite_in_english_is_rewritten_in_hinglish():
 
 def test_a_hinglish_bite_still_in_english_is_flagged():
     s, _ = make([answer("TechFab unit", ENGLISH_BITE), answer("TechFab unit", ENGLISH_BITE)])
-    r = s.summarize(Article(title="", body=HINGLISH))
+    r = s.summarize(Article(title="", body=HINGLISH, format="brief"))
     assert r.Attempts == 2
     assert {"Code": "language_mismatch", "Values": ["hi-Latn", "en"]} in r.Warnings
 
@@ -227,7 +227,7 @@ def test_an_english_article_in_english_is_not_retried():
     english = ("We opened our second plant in Pune and the team is now 120 people. The plant makes "
                "4.5 tonnes of packaging a day for the food industry. ") * 6
     s, _ = make([answer("Second Pune plant", ENGLISH_BITE)])
-    r = s.summarize(Article(title="", body=english))
+    r = s.summarize(Article(title="", body=english, format="brief"))
     assert r.Attempts == 1 and r.Language == "en"
     assert not any(w["Code"] == "language_mismatch" for w in r.Warnings)
 
@@ -236,7 +236,7 @@ def test_a_script_mismatch_starts_again_from_the_article():
     english = answer("New plant", "We opened a plant in Coimbatore in 2016 with 6 looms.")
     tamil = answer("புதிய ஆலை", "2016-ல் கோயம்புத்தூரில் 6 தறிகளுடன் தொடங்கினோம்.")
     s, client = make([english, tamil])
-    s.summarize(Article(title="", body=TAMIL))
+    s.summarize(Article(title="", body=TAMIL, format="brief"))
     # Not a follow-up: the model would repeat the English it can see. The original request,
     # with the reminder of the article's language added to it.
     assert [m["role"] for m in client.calls[1]] == ["system", "user"]
@@ -278,7 +278,7 @@ def test_an_english_bite_of_a_hindi_article_is_retried_then_translated():
                                    "से डेटा निकालते हैं। भारत ने IndiaAI Mission के तहत 18,000 से ज़्यादा GPU जुटाए हैं।"})
     s, client = make_with_fallback([ENGLISH_BITE, ENGLISH_BITE, hindi])
     events = []
-    r = s.summarize(Article(title="", body=HINDI_TECH), on_event=lambda k, d: events.append((k, d)))
+    r = s.summarize(Article(title="", body=HINDI_TECH, format="brief"), on_event=lambda k, d: events.append((k, d)))
     assert ("reset", {"Attempt": 2, "Reason": "wrong_language"}) in events
     assert ("reset", {"Attempt": 3, "Reason": "translating"}) in events
     assert "Translate this Bite into Hindi" in client.calls[2][1]["content"]
@@ -292,14 +292,14 @@ def test_only_an_english_headline_is_translated_and_the_summary_kept():
                "निकालते हैं। भारत ने IndiaAI Mission के तहत 18,000 से ज़्यादा GPU जुटाए हैं।")
     mixed = answer("AI agents now run workflows", summary)
     s, client = make_with_fallback([mixed, mixed, answer("AI एजेंट अब काम चलाते हैं", "AI एजेंट अब काम चलाते हैं")])
-    r = s.summarize(Article(title="", body=HINDI_TECH))
+    r = s.summarize(Article(title="", body=HINDI_TECH, format="brief"))
     assert r.Headline == "AI एजेंट अब काम चलाते हैं" and r.Summary == summary
     assert '"summary": "AI agents now run workflows"' in client.calls[2][1]["content"]   # the headline only
 
 
 def test_without_the_fallback_a_bite_still_in_english_is_flagged():
     s, _ = make([ENGLISH_BITE, ENGLISH_BITE])
-    r = s.summarize(Article(title="", body=HINDI_TECH))
+    r = s.summarize(Article(title="", body=HINDI_TECH, format="brief"))
     assert r.Summary.startswith("Generative AI has moved on")
     assert {"Code": "script_mismatch", "Values": ["devanagari", "latin"]} in r.Warnings
 
@@ -313,7 +313,7 @@ def test_the_fallback_translates_the_hashtags_too():
                         "summary": "Generative AI अब Agentic AI बन गया है। भारत ने 18,000 से ज़्यादा GPU जुटाए हैं।",
                         "hashtags": ["#स्वायत्तएजेंट", "#संप्रभुएआई"]})
     s, client = make_with_fallback([english, english, hindi])
-    r = s.summarize(Article(title="", body=HINDI_TECH))
+    r = s.summarize(Article(title="", body=HINDI_TECH, format="brief"))
     assert '"#AutonomousAgents"' in client.calls[2][1]["content"]      # sent with the Bite
     # "#AutonomousAgents" is in the article as written; "#SovereignAI" is not, its translation is.
     assert r.Hashtags[:3] == ["#AutonomousAgents", "#स्वायत्तएजेंट", "#संप्रभुएआई"]

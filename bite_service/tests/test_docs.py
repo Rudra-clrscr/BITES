@@ -59,7 +59,7 @@ def test_the_model_is_called_bonc_bg_ai_everywhere_it_shows():
     c = app.test_client()
     ready = c.get("/ready").get_json()["Data"]
     assert ready["model"] == "BONC B&G AI"
-    job = c.post("/v1/bite/summary", json={"Body": LONG}).get_json()["Data"]
+    job = c.post("/v1/bite/summary", json={"Format": "brief", "Body": LONG}).get_json()["Data"]
     result = wait_done(c, job["JobId"])["Result"]
     assert result["Model"] == "BONC B&G AI"
     for shown in (json.dumps(ready), json.dumps(result), c.get("/openapi.yaml").get_data(as_text=True)):
@@ -77,7 +77,7 @@ def test_links_carry_the_path_nginx_serves_the_api_under():
     assert 'src="/svm/bites/docs/swagger-ui-bundle.js"' in page and 'url: "/svm/bites/openapi.yaml"' in page
     spec = yaml.safe_load(c.get("/openapi.yaml", headers=h).get_data(as_text=True))
     assert spec["servers"][0]["url"] == "/svm/bites/"
-    job = c.post("/v1/bite/summary", json={"Body": LONG}, headers=h).get_json()["Data"]
+    job = c.post("/v1/bite/summary", json={"Format": "brief", "Body": LONG}, headers=h).get_json()["Data"]
     assert job["StreamUrl"] == f"/svm/bites/v1/bite/summary/{job['JobId']}/stream"
     # Without the header (its own domain, or a laptop) nothing changes.
     assert yaml.safe_load(c.get("/openapi.yaml").get_data(as_text=True))["servers"][0]["url"] == "/"
