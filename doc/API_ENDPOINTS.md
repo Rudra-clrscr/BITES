@@ -10,6 +10,7 @@ language. It runs the **BONC B&G AI** model.
 | **Swagger UI** | `<base URL>/docs` ("Try it out" calls the live API) |
 | **OpenAPI spec** | `<base URL>/openapi.yaml` |
 | **Full contract** | [contracts/bite_summary_api.md](../contracts/bite_summary_api.md) |
+| **Create Bite: draft, save, delete** | [BITE_DRAFT_AND_SAVE.md](BITE_DRAFT_AND_SAVE.md): the endpoints, where they go in the frontend, and what it means for the summary endpoints |
 | **Auth** | None by default. If the server sets `SERVICE_TOKEN`, send `Authorization: Bearer <token>` on every `/v1/bite/*` call. |
 
 Every path below is relative to the base URL. For example, `POST /v1/bite/summary` is
@@ -69,7 +70,7 @@ sent by the app.
 |---|---|---|
 | `Body` | **yes** | The article, as HTML or plain text, up to 100,000 characters. `ArticleContent` or `Content` are accepted as the same field. |
 | `Title` | no | If given, **it becomes the Bite's headline exactly as the author wrote it** (`HeadlineSource: "author"`). If empty, the model writes the headline. |
-| `Format` | no | The Bite's shape: `brief` (one paragraph, the default), `highlights` (bullet points), `brief_highlights` (a paragraph, then bullet points) or `highlights_takeaway` (bullet points, then a closing line). |
+| `Format` | no | The Bite's shape: `brief` (one paragraph), `highlights` (bullet points), `brief_highlights` (a paragraph, then bullet points: **the default** since 15 Dec) or `highlights_takeaway` (bullet points, then a closing line). |
 | `Advanced` | no | `true` builds the Bite from the article's exact facts and figures. It is slower. |
 | `IncludeFacts` | no | Facts the author wants added, usually ones a previous Advanced Bite left out. Sending them makes the request an Advanced Bite. |
 | `ContentId` | no, but send it | The article id. If a job for the same article is already running, a second tap returns that job instead of starting a new one. |

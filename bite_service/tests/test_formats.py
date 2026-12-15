@@ -4,7 +4,7 @@ import json
 import pytest
 
 from app.config import Settings
-from app.formats import BULLET, DEFAULT_FORMAT, FORMATS, get_format
+from app.formats import BULLET, DEFAULT_FORMAT, FORMATS, PARAGRAPH_FORMAT, get_format
 from app.llm import ScriptedClient
 from app.output import OutputError, StreamReader, parse, partial_fields
 from app.summarizer import Article, Summarizer
@@ -40,9 +40,9 @@ def summarize(fmt_id, *answers, events=None):
     return r, client
 
 
-def test_every_format_has_a_prompt_and_the_default_is_the_paragraph():
+def test_every_format_has_a_prompt_and_the_default_is_brief_highlights():
     prompts = Settings().prompts()
-    assert DEFAULT_FORMAT == "brief"
+    assert DEFAULT_FORMAT == "brief_highlights" and PARAGRAPH_FORMAT == "brief"   # decided 2026-12-15
     assert set(FORMATS) == {"brief", "highlights", "brief_highlights", "highlights_takeaway"}
     for fmt in FORMATS.values():
         # Every JSON key the schema needs is named in that format's instruction.
@@ -149,7 +149,7 @@ LONGER = {"headline": "H2", "summary": ("GreenPack Industries opened its second 
 def test_a_short_bite_of_a_long_article_is_expanded_once():
     s, client = lengthen_on(SHORT, LONGER)
     events = []
-    r = s.summarize(Article(title="", body=LONG_BODY), on_event=lambda k, d: events.append((k, d)))
+    r = s.summarize(Article(title="", body=LONG_BODY, format="brief"), on_event=lambda k, d: events.append((k, d)))
     assert r.Attempts == 2 and r.Headline == "H2" and r.CharCount > length(SHORT["summary"])
     assert ("reset", {"Attempt": 2, "Reason": "too_short"}) in events
     retry = client.calls[1]
@@ -159,14 +159,14 @@ def test_a_short_bite_of_a_long_article_is_expanded_once():
 
 def test_an_expansion_that_is_not_longer_keeps_the_first_answer():
     s, _ = lengthen_on(SHORT, {"headline": "H2", "summary": "Pune plant."})
-    r = s.summarize(Article(title="", body=LONG_BODY))
+    r = s.summarize(Article(title="", body=LONG_BODY, format="brief"))
     assert r.Summary == SHORT["summary"] and r.Headline == "H"
 
 
 def test_an_expansion_that_fails_keeps_the_first_answer():
     s, client = lengthen_on(SHORT)
     client.answers.append("not json at all")
-    r = s.summarize(Article(title="", body=LONG_BODY))
+    r = s.summarize(Article(title="", body=LONG_BODY, format="brief"))
     assert r.Summary == SHORT["summary"] and r.Attempts == 2
 
 
@@ -187,14 +187,14 @@ def test_a_bite_already_half_the_article_is_not_asked_to_expand():
 def test_a_short_article_with_a_much_shorter_bite_is_expanded():
     body = "GreenPack opened its second plant in Pune in March 2026 with 120 people. " * 14  # ~850
     s, client = lengthen_on(SHORT, LONGER)
-    r = s.summarize(Article(title="", body=body))
+    r = s.summarize(Article(title="", body=body, format="brief"))
     assert len(client.calls) == 2 and r.Headline == "H2"
 
 
 def test_short_article_skips_the_model_only_for_the_paragraph():
     s = Summarizer(Settings(), ScriptedClient([json.dumps(answers_for("highlights"))]))
     short = "We shipped our first order to Denmark. Thank you, BONC!"
-    assert s.original_if_short(Article(title="", body=short)).Source == "original"
+    assert s.original_if_short(Article(title="", body=short, format="brief")).Source == "original"
     assert s.original_if_short(Article(title="", body=short, format="highlights")) is None
     assert s.summarize(Article(title="", body=short, format="highlights")).Format == "highlights"
 
@@ -234,7 +234,7 @@ def test_api_takes_a_format_and_keeps_formats_apart():
         r = c.post("/v1/bite/summary", json={"Body": LONG, "ContentId": 5, "Format": "highlights"})
         assert r.status_code == 202 and r.get_json()["Data"]["Format"] == "highlights"
         # The paragraph of the same article is a separate job, not the bullet one.
-        r2 = c.post("/v1/bite/summary", json={"Body": LONG, "ContentId": 5})
+        r2 = c.post("/v1/bite/summary", json={"Format": "brief", "Body": LONG, "ContentId": 5})
         assert r2.get_json()["Data"]["JobId"] != r.get_json()["Data"]["JobId"]
         assert r2.get_json()["Data"]["Format"] == "brief"
         done = wait_done(c, r.get_json()["Data"]["JobId"])
@@ -244,5 +244,40 @@ def test_api_takes_a_format_and_keeps_formats_apart():
         assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "Format"
         bad = c.post("/v1/bite/summary", json={"Body": LONG, "Format": ["highlights"]})
         assert bad.status_code == 400
+    finally:
+        app.extensions["bite"].queue.stop()
+
+
+# ------------------------------------------------------------------ the default: Brief + Highlights
+def test_an_article_without_a_format_becomes_brief_highlights():
+    s = Summarizer(Settings(), ScriptedClient([json.dumps(answers_for("brief_highlights"))]))
+    r = s.summarize(Article(title="", body=LONG_BODY))
+    assert r.Format == "brief_highlights" and r.Source == "model"
+    intro, *points = r.Summary.split("\n")
+    assert intro == "GreenPack has opened a second plant in Pune." and all(p.startswith(BULLET) for p in points)
+
+
+def test_a_short_article_without_a_format_is_written_by_the_model_too():
+    """Decided 2026-12-15: short articles get Brief + Highlights as well. Only a request that
+    asks for "brief" by name has a short article used as it is."""
+    short = "We shipped our first order to Denmark. Thank you, BONC!"
+    s = Summarizer(Settings(), ScriptedClient([json.dumps(answers_for("brief_highlights"))]))
+    assert s.original_if_short(Article(title="", body=short)) is None
+    assert s.summarize(Article(title="", body=short)).Format == "brief_highlights"
+    used_as_is = s.original_if_short(Article(title="", body=short, format="brief"))
+    assert used_as_is.Source == "original" and used_as_is.Format == "brief"
+
+
+@pytest.mark.parametrize("path", ["/v1/bite/summary", "/v1/bite/draft"])
+def test_both_endpoints_default_to_brief_highlights(path):
+    app, _ = make_app([json.dumps(answers_for("brief_highlights"))] * 2)
+    c = app.test_client()
+    try:
+        r = c.post(path, json={"Body": LONG, "Wait": True})
+        assert r.status_code == 200
+        data = r.get_json()["Data"]
+        assert data["Format"] == "brief_highlights" and data["Result"]["Format"] == "brief_highlights"
+        short = c.post(path, json={"Body": "Short post about 12 hires."})
+        assert short.status_code == 202          # queued for the model, not used as it is
     finally:
         app.extensions["bite"].queue.stop()

@@ -60,7 +60,7 @@ deprecated: move to `/v1/bite/summary` and `/v1/bite/summary/{id}`.
 | `BodyFormat` | no | `html`, `text` or `auto` (default, sniffed). |
 | `SourceType` | no | `article` (default), `network_article`, `post`, `group_post`. Not used for scoring. Used with `ContentId` to deduplicate. |
 | `ContentId` | no, but send it | The article id. String or integer, max 128 characters. A second POST for the same `SourceType` + `ContentId` + `Format` + `Advanced` while a job is queued or running returns **that same job** (202, `Message: "A job for this content is already in progress."`), so a double tap costs nothing. A different `Format`, `Advanced` switched, or different `IncludeFacts`, is a separate job. |
-| `Format` | no | The shape of the Bite (see "Formats" below): `brief` (default), `highlights`, `brief_highlights`, `highlights_takeaway`. |
+| `Format` | no | The shape of the Bite (see "Formats" below): `brief`, `highlights`, `brief_highlights` (default since 15 Dec), `highlights_takeaway`. |
 | `Advanced` | no | `true` for an **Advanced Bite** (see below): built on the article's facts and exact figures. Works with every `Format`. Default `false`. Anything but `true`/`false`/`null` is `400 invalid_field`. |
 | `Wait` | no | `true`: the response comes when the Bite is finished (see "Waiting for the result" below). Default `false`: 202 at once, then stream or poll. |
 | `IncludeFacts` | no | Facts the author wants in the Bite, usually ones a previous Advanced Bite left out (`Result.Facts` with `Used: false`): a list of up to 12 strings, each up to 200 characters. Makes the request an Advanced Bite. See "Adding a fact that was left out". |
@@ -78,7 +78,7 @@ deprecated: move to `/v1/bite/summary` and `/v1/bite/summary/{id}`.
 ```
 
 **Short articles are queued too.** If the article is already 750 characters or shorter and
-`Format` is `brief`, the author's own text is the Bite (`Data.Result.Source` is `"original"`),
+the request asks for `"Format": "brief"` by name, the author's own text is the Bite (`Data.Result.Source` is `"original"`),
 but the job still goes through the queue (202): the model reads the article to find its key
 terms and hashtags. That call is short (no summary to write), and the stream sends the
 author's text at once as `headline` / `summary` events. If the model is down, the job still
@@ -197,9 +197,9 @@ that `Format`.
 
 | `Format` | Label to show | Shape |
 |---|---|---|
-| `brief` | Brief | One paragraph (the default) |
+| `brief` | Brief | One paragraph |
 | `highlights` | Highlights | Bullet points only: the model picks how many from the article, usually 3 to 5, at most 7 |
-| `brief_highlights` | Brief + Highlights | 1 or 2 sentences, then bullet points (2 to 7) |
+| `brief_highlights` | Brief + Highlights | 1 or 2 sentences, then bullet points (2 to 7). **The default** when `Format` is left out (since 15 Dec; it was `brief`), short articles included |
 | `highlights_takeaway` | Highlights + Takeaway | Bullet points (2 to 7), then 1 or 2 sentences to close |
 
 **Every format comes back as one `Summary` string.** Pieces are separated by a line break
@@ -242,7 +242,7 @@ the numbers. With `"Advanced": true`:
 
 Same length limits (750 / 80), same `Summary` string, same `Format` shapes. It is slower: the
 facts are written before the headline (the stream sends a `fact` event for each), and the retry
-may run. A short article (`brief`, 750 characters or fewer) is still used as is, since it
+may run. A short article (750 characters or fewer, `"Format": "brief"` sent) is still used as is, since it
 already holds every fact. Store `Result.Advanced` with the Bite.
 
 ### Adding a fact that was left out

@@ -94,7 +94,7 @@ def test_bullets_cut_off_in_the_hashtags_keep_every_point():
 
 def test_short_article_offers_the_authors_own_hashtags():
     s = Summarizer(Settings(), ScriptedClient([]))
-    r = s.summarize(Article(title="", body="First order shipped to Denmark! #Handloom #Bhagalpur"))
+    r = s.summarize(Article(title="", body="First order shipped to Denmark! #Handloom #Bhagalpur", format="brief"))
     assert r.Source == "original" and r.Hashtags == ["#Handloom", "#Bhagalpur"]
 
 

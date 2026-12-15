@@ -762,7 +762,7 @@ const BITE_FORMATS = [
   { id: "brief_highlights", label: "Brief + Highlights", hint: "Intro, then points", shape: "ttppp" },
   { id: "highlights_takeaway", label: "Highlights + Takeaway", hint: "Points, then a takeaway", shape: "ppptt" },
 ];
-const DEFAULT_BITE_FORMAT = "brief";
+const DEFAULT_BITE_FORMAT = "brief_highlights";
 const formatLabel = (id) => (BITE_FORMATS.find((f) => f.id === id) || BITE_FORMATS[0]).label;
 function formatIcon(shape) {
   const n = shape.length, top = 9, gap = Math.min(7, 28 / Math.max(1, n - 1));

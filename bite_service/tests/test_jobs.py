@@ -73,7 +73,7 @@ def setup():
 
 
 def art(cid=None):
-    return Article(title="T", body=BODY, content_id=cid)
+    return Article(title="T", body=BODY, content_id=cid, format="brief")
 
 
 def test_runs_one_at_a_time_in_order_with_positions(setup):
@@ -159,7 +159,7 @@ def test_model_failure_fails_the_job_and_the_next_still_runs(setup):
 
 def test_short_article_is_queued_for_its_hashtags_and_keeps_its_text(setup):
     q, client = setup
-    job, _ = q.submit(Article(title="T", body="Short post about 12 hires."))
+    job, _ = q.submit(Article(title="T", body="Short post about 12 hires.", format="brief"))
     assert job.status in ("queued", "running")
     assert wait_until(lambda: len(client.gates) == 1)
     client.release(0)
@@ -174,7 +174,7 @@ def test_finished_jobs_expire():
                  clock=lambda: now[0])
     q.start()
     try:
-        job, _ = q.submit(Article(title="T", body="Short."))
+        job, _ = q.submit(Article(title="T", body="Short.", format="brief"))
         assert wait_until(lambda: job.done) and q.get(job.id) is job
         now[0] += 61
         assert q.get(job.id) is None

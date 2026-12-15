@@ -47,7 +47,9 @@ paths:
       description: |
         Starts a Bite for one article.
 
-        - **Short article** (750 characters or fewer, `brief` format): the article itself is the
+        - **Format**: left out, it is `brief_highlights` (a paragraph, then bullet points), for
+          short articles too.
+        - **Short article** (750 characters or fewer, with `"Format": "brief"`): the article itself is the
           Bite - `200` at once with `Result.Source: "original"`, no model call.
         - **`"Wait": true`**: `200` when the Bite is done, with `Data.Result` filled in; a failure
           comes back as an error (`422`, `502`, `503`, `504`).
@@ -1266,8 +1268,8 @@ components:
         Format:
           type: string
           enum: [brief, highlights, brief_highlights, highlights_takeaway]
-          default: brief
-          description: "`brief`: one paragraph. `highlights`: bullet points only. `brief_highlights`: 1-2 sentences, then points. `highlights_takeaway`: points, then 1-2 closing sentences."
+          default: brief_highlights
+          description: "`brief_highlights` (the default): 1-2 sentences, then points. `brief`: one paragraph (a short article is then used as it is). `highlights`: bullet points only. `highlights_takeaway`: points, then 1-2 closing sentences."
         Advanced:
           type: boolean
           default: false
