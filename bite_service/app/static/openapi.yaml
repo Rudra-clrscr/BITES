@@ -338,6 +338,120 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/JobNotFound"}
 
+  /v1/bite/draft:
+    post:
+      tags: [Bites]
+      summary: Create a Bite, ready to save with the backend's POST /api/bites
+      description: |
+        A clone of `POST /v1/bite/summary`: the same body, the same queue, the same `202` /
+        `"Wait": true` answers and errors. Every answer also carries **`Data.BitePost`**: the
+        finished Bite as the body of the BONC backend's `POST /api/bites` (null until the job
+        has succeeded; the stream's `done` event carries it too).
+
+        **This service saves nothing.** The frontend saves the Bite by sending `BitePost` to
+        `POST /api/bites` with the member's own token, after adding what only the app knows:
+        `Background`, `Font`, `Tagline` (+ `TaglineStyle`, `TaglineX`, `TaglineY`), `ImageUrl`,
+        `Location`, `Mentions` / `MentionUserIds`, and `KeyPoints` if the card shows any.
+
+        | `BitePost` field | From |
+        |---|---|
+        | `Title` | `Result.Headline` (an author's own title over 150 characters is cut) |
+        | `Summary` | `Result.Summary` |
+        | `KeyPoints` | always `[]`: the frontend fills it |
+        | `Hashtags` | `Result.Hashtags`, without `#` |
+        | `SourcePostId` | `ContentId` when it is a GUID, else null (a Bite made from scratch) |
+        | `SourceType` | `article` → `Article`, `network_article` → `NetworkArticle`, `post` / `group_post` → `Quick BONC`; null without a `SourcePostId` |
+
+        Follow a queued job with `GET /v1/bite/draft/{id}` or `/v1/bite/draft/{id}/stream`.
+      operationId: createBiteDraft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateBite"}
+            example:
+              Title: GreenPack opens second plant in Pune
+              Body: GreenPack Industries started in 2019 in a rented shed in Bhosari with 6 people. This March we opened our second plant in Chakan, Pune. It employs 120 people and makes 4.5 tonnes of compostable food packaging every day from sugarcane bagasse. Orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26. Next we want to export to Kenya and the UAE.
+              BodyFormat: text
+              SourceType: article
+              ContentId: 08219d55-e228-40a5-a9ba-f1f60038481e
+              Wait: true
+      responses:
+        "200":
+          description: The Bite is done, with `Data.BitePost`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DraftEnvelope"}
+        "202":
+          description: The job is queued; `Data.BitePost` is null until it succeeds.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DraftEnvelope"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422":
+          description: The article is empty, or the model's output could not be used (`Wait` only).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "503":
+          description: "`queue_full`, or the model server is down (`Wait` only)."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "504":
+          description: "`timeout` (`Wait` only); the job may still be running."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+
+  /v1/bite/draft/{id}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Bites]
+      summary: Where a draft job is
+      description: "`GET /v1/bite/summary/{id}`, plus `Data.BitePost` once the job has succeeded."
+      operationId: getBiteDraftJob
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DraftEnvelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+    delete:
+      tags: [Bites]
+      summary: Cancel a draft job
+      operationId: cancelBiteDraftJob
+      responses:
+        "200":
+          description: Cancellation requested; the job as it is now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DraftEnvelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+
+  /v1/bite/draft/{id}/stream:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Bites]
+      summary: Follow a draft job live (Server-Sent Events)
+      description: "The same events as `GET /v1/bite/summary/{id}/stream`; the `done` event is `{\"Result\": {...}, \"BitePost\": {...}}`."
+      operationId: streamBiteDraftJob
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/JobNotFound"}
+
   /v1/bite/translate:
     post:
       tags: [Translation]
@@ -1071,6 +1185,37 @@ components:
         - type: object
           properties:
             Data: {$ref: "#/components/schemas/Job"}
+
+    BitePost:
+      type: object
+      nullable: true
+      description: The body of the BONC backend's `POST /api/bites`, from the finished Bite. Null until the job has succeeded. The frontend adds the card's look before sending it.
+      properties:
+        Title: {type: string, maxLength: 150}
+        Summary: {type: string}
+        KeyPoints: {type: array, items: {type: string}, description: "Always empty: the frontend fills it."}
+        Hashtags: {type: array, items: {type: string}, description: "Without `#`."}
+        SourcePostId: {type: string, format: uuid, nullable: true}
+        SourceType: {type: string, nullable: true, enum: [Article, NetworkArticle, Quick BONC, null]}
+      example:
+        Title: GreenPack opens second Pune plant
+        Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people.
+        KeyPoints: []
+        Hashtags: [GreenPack, Pune]
+        SourcePostId: 08219d55-e228-40a5-a9ba-f1f60038481e
+        SourceType: Article
+
+    DraftEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            Data:
+              allOf:
+                - $ref: "#/components/schemas/Job"
+                - type: object
+                  properties:
+                    BitePost: {$ref: "#/components/schemas/BitePost"}
 
     Result:
       type: object
