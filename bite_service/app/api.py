@@ -1,6 +1,10 @@
 """HTTP API for the .NET server. Nothing else should be able to reach it.
 
     POST   /v1/bite/summary              create a Bite
+    POST   /v1/bite/draft                the same, and every answer also carries Data.BitePost: the
+                                         Bite as the body of the backend's POST /api/bites, which
+                                         the frontend sends to save it (app/bite_post.py). Followed
+                                         with GET/DELETE /v1/bite/draft/<id>[/stream].
     GET    /v1/bite/summary/<id>         where a Bite job is, its partial text, its result
     GET    /v1/bite/summary/<id>/stream  the same as Server-Sent Events, live
     DELETE /v1/bite/summary/<id>         cancel (the author left the preview)
@@ -36,6 +40,7 @@ from pathlib import Path
 from flask import (Blueprint, Response, current_app, jsonify, redirect, request, send_from_directory,
                    stream_with_context)
 
+from app.bite_post import bite_post
 from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
 from app.hashtags import HASHTAG_MAX_CHARS, MAX_HASHTAGS
 from app.hashtags import check as check_hashtags
@@ -169,9 +174,12 @@ def _parse_article():
                    include_facts=include), None
 
 
-def _with_urls(data: dict) -> dict:
-    kind = "translate" if data.get("Kind") == "translate" else "summary"
+def _with_urls(data: dict, create: bool = False) -> dict:
+    """`create`: the job is followed under /v1/bite/draft, and gets Data.BitePost."""
+    kind = "translate" if data.get("Kind") == "translate" else "draft" if create else "summary"
     data["StreamUrl"] = f"{request.script_root}/v1/bite/{kind}/{data['JobId']}/stream"
+    if create and data.get("Kind") == "bite":
+        data["BitePost"] = bite_post(data)
     return data
 
 
@@ -204,7 +212,21 @@ def create_job():
     return _queue(article, "Bite")
 
 
-def _queue(item, what: str):
+@bp.post("/v1/bite/draft")
+def create_draft():
+    """A clone of POST /v1/bite/summary - same body, same 202 / `"Wait": true` answers, same
+    queue - whose answers also carry `Data.BitePost`: the finished Bite as the body of the BONC
+    backend's `POST /api/bites`. The frontend saves the Bite by sending it there with the
+    member's token, after adding the card's look (Background, Font, Tagline, ImageUrl, Location,
+    mentions). This service never writes to the backend's database. `BitePost` is null until
+    the job has succeeded; the stream's `done` event carries it too."""
+    article, err = _parse_article()
+    if err:
+        return err
+    return _queue(article, "Bite", create=True)
+
+
+def _queue(item, what: str, create: bool = False):
     """Queue a Bite (an Article) or a translation (a TranslateRequest) and answer: 202 with the
     job, or with `"Wait": true` 200 with the result / the failure as an error."""
     wait = (request.get_json(silent=True) or {}).get("Wait", False)
@@ -226,7 +248,7 @@ def _queue(item, what: str):
         retry = max(30, int(queue.stats()["AverageJobSec"]))
         return _error(503, "queue_full", "the summarizer is at capacity; try again shortly, or write "
                       "the Bite by hand", headers={"Retry-After": str(retry)})
-    data = _with_urls(queue.snapshot(job))
+    data = _with_urls(queue.snapshot(job), create)
     if wait:
         if not job.done:
             return _error(504, "timeout", f"timed out waiting for the {what}; it is still queued or running",
@@ -318,21 +340,39 @@ def _job_or_404(job_id: str):
 @bp.get("/v1/bite/translate/<job_id>")
 @bp.get("/v1/bite/jobs/<job_id>")
 def get_job(job_id: str):
+    return _get_job(job_id)
+
+
+@bp.get("/v1/bite/draft/<job_id>")
+def get_draft_job(job_id: str):
+    return _get_job(job_id, create=True)
+
+
+def _get_job(job_id: str, create: bool = False):
     job, err = _job_or_404(job_id)
     if err:
         return err
-    return jsonify(_envelope(_with_urls(_svc().queue.snapshot(job)), f"Job {job.status}.")), 200
+    return jsonify(_envelope(_with_urls(_svc().queue.snapshot(job), create), f"Job {job.status}.")), 200
 
 
 @bp.delete("/v1/bite/summary/<job_id>")
 @bp.delete("/v1/bite/translate/<job_id>")
 @bp.delete("/v1/bite/jobs/<job_id>")
 def cancel_job(job_id: str):
+    return _cancel_job(job_id)
+
+
+@bp.delete("/v1/bite/draft/<job_id>")
+def cancel_draft_job(job_id: str):
+    return _cancel_job(job_id, create=True)
+
+
+def _cancel_job(job_id: str, create: bool = False):
     job, err = _job_or_404(job_id)
     if err:
         return err
     _svc().queue.cancel(job_id)
-    return jsonify(_envelope(_with_urls(_svc().queue.snapshot(job)), "Cancellation requested.")), 200
+    return jsonify(_envelope(_with_urls(_svc().queue.snapshot(job), create), "Cancellation requested.")), 200
 
 
 def _sse(event) -> str:
@@ -343,6 +383,15 @@ def _sse(event) -> str:
 @bp.get("/v1/bite/translate/<job_id>/stream")
 @bp.get("/v1/bite/jobs/<job_id>/stream")
 def stream_job(job_id: str):
+    return _stream_job(job_id)
+
+
+@bp.get("/v1/bite/draft/<job_id>/stream")
+def stream_draft_job(job_id: str):
+    return _stream_job(job_id, create=True)
+
+
+def _stream_job(job_id: str, create: bool = False):
     job, err = _job_or_404(job_id)
     if err:
         return err
@@ -360,6 +409,11 @@ def stream_job(job_id: str):
         while True:
             events = queue.wait_events(job, after, timeout=heartbeat)
             for event in events:
+                if create and event.kind == "done" and isinstance(job.article, Article):
+                    data = {**event.data, "BitePost": bite_post({
+                        "Kind": "bite", "Result": event.data.get("Result"),
+                        "ContentId": job.article.content_id, "SourceType": job.article.source_type})}
+                    event = type(event)(event.seq, event.kind, data)
                 yield _sse(event)
                 after = event.seq
             if job.done and after >= len(job.events):

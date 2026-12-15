@@ -1,0 +1,76 @@
+"""POST /v1/bite/draft: the clone of /v1/bite/summary whose answers carry Data.BitePost, the
+body of the backend's POST /api/bites."""
+import json
+
+from app.bite_post import TITLE_MAX, bite_post
+from tests.test_api import GOOD, LONG, app_client, make_app, parse_sse  # noqa: F401 - fixture
+
+GUID = "08219d55-e228-40a5-a9ba-f1f60038481e"
+TAGGED = json.dumps({"headline": "GreenPack opens in Pune",
+                     "summary": "We opened our second plant in Pune in March 2026 with 120 people.",
+                     "key_terms": ["GreenPack", "Pune"], "hashtags": ["#GreenPack", "#Pune"]})
+
+
+def test_wait_returns_the_bite_and_its_post_body():
+    app, _ = make_app([TAGGED])
+    c = app.test_client()
+    try:
+        r = c.post("/v1/bite/draft", json={"Body": LONG, "ContentId": GUID.upper(),
+                                            "SourceType": "post", "Wait": True})
+        assert r.status_code == 200
+        data = r.get_json()["Data"]
+        post = data["BitePost"]
+        assert post == {"Title": data["Result"]["Headline"], "Summary": data["Result"]["Summary"],
+                        "KeyPoints": [], "Hashtags": [t.lstrip("#") for t in data["Result"]["Hashtags"]],
+                        "SourcePostId": GUID, "SourceType": "Quick BONC"}
+        assert data["StreamUrl"] == f"/v1/bite/draft/{data['JobId']}/stream"
+    finally:
+        app.extensions["bite"].queue.stop()
+
+
+def test_queued_job_is_followed_under_create(app_client):
+    c, _ = app_client
+    r = c.post("/v1/bite/draft", json={"Body": LONG, "ContentId": 5})
+    assert r.status_code == 202
+    data = r.get_json()["Data"]
+    job_id = data["JobId"]
+    assert data["StreamUrl"].startswith("/v1/bite/draft/")
+    events = parse_sse(c.get(f"/v1/bite/draft/{job_id}/stream").get_data(as_text=True))
+    done = [e for e in events if e[1] == "done"][0][2]
+    # A ContentId that is not a GUID is no BONC post id: posted as a Bite made from scratch.
+    assert done["BitePost"]["SourcePostId"] is None and done["BitePost"]["SourceType"] is None
+    assert done["BitePost"]["Summary"] == done["Result"]["Summary"]
+    snap = c.get(f"/v1/bite/draft/{job_id}").get_json()["Data"]
+    assert snap["Status"] == "succeeded" and snap["BitePost"] == done["BitePost"]
+    assert c.delete(f"/v1/bite/draft/{job_id}").status_code == 200
+
+
+def test_the_summary_api_is_unchanged(app_client):
+    c, _ = app_client
+    r = c.post("/v1/bite/summary", json={"Body": LONG, "Wait": True})
+    data = r.get_json()["Data"]
+    assert "BitePost" not in data
+    assert "BitePost" not in c.get(f"/v1/bite/summary/{data['JobId']}").get_json()["Data"]
+
+
+def test_bad_request_is_refused_like_the_summary_api(app_client):
+    c, _ = app_client
+    r = c.post("/v1/bite/draft", json={"Body": ""})
+    assert r.status_code == 400 and r.get_json()["Data"]["code"] == "invalid_field"
+
+
+def test_long_author_title_is_cut_to_the_backend_limit():
+    title = "Word " * 60
+    post = bite_post({"Kind": "bite", "ContentId": None, "SourceType": "article",
+                      "Result": {"Headline": title, "Summary": "x", "Hashtags": []}})
+    assert len(post["Title"]) <= TITLE_MAX and post["Title"].endswith("…")
+    assert bite_post({"Kind": "bite", "Result": None}) is None
+    assert bite_post({"Kind": "translate", "Result": {"Headline": "h"}}) is None
+
+
+def test_source_types_map_to_the_backend_names():
+    def source(kind):
+        return bite_post({"Kind": "bite", "ContentId": GUID, "SourceType": kind,
+                          "Result": {"Headline": "h", "Summary": "s"}})["SourceType"]
+    assert [source(k) for k in ("article", "network_article", "post", "group_post")] == \
+        ["Article", "NetworkArticle", "Quick BONC", "Quick BONC"]

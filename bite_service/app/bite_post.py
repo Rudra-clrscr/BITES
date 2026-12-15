@@ -1,0 +1,71 @@
+"""A finished Bite, shaped as the body of the BONC backend's `POST /api/bites` (create a Bite).
+
+This service does not save Bites: the frontend saves one by sending `Data.BitePost` from
+POST /v1/bite/draft to the backend's `POST /api/bites`, with the member's own token, after
+adding what only the app knows (Background, Font, Tagline and its style and position, ImageUrl,
+Location, Mentions / MentionUserIds). The backend's rules (Bites-Glance-API.md, section 6):
+
+    Title          required, at most 150 characters
+    Summary        required, at most 750
+    KeyPoints      0-3, each at most 100
+    Hashtags       with or without "#", at most 30
+    SourcePostId   the BONC post's or article's GUID, when the Bite is made from one
+    SourceType     Article | Quick BONC (also accepted: post, QuickBonc, NetworkArticle)
+"""
+from __future__ import annotations
+
+import uuid
+
+TITLE_MAX = 150   # the backend's limit, counted as .NET string.Length (UTF-16 code units)
+
+# Our SourceType -> the backend's. Only sent when there is a SourcePostId.
+SOURCE_TYPES = {
+    "article": "Article",
+    "network_article": "NetworkArticle",
+    "post": "Quick BONC",
+    "group_post": "Quick BONC",
+}
+
+
+def _utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _clip_title(title: str) -> str:
+    """At most TITLE_MAX UTF-16 units, cut at a word boundary with an ellipsis. Only an author's
+    own long Title gets here: a headline the model writes is at most 80 characters."""
+    title = " ".join(title.split())
+    if _utf16_len(title) <= TITLE_MAX:
+        return title
+    cut = ""
+    for ch in title:
+        if _utf16_len(cut + ch) > TITLE_MAX - 1:
+            break
+        cut += ch
+    head, space, _ = cut.rpartition(" ")
+    return (head if space and head else cut).rstrip(" ,;:-") + "…"
+
+
+def _guid(value: str | None) -> str | None:
+    try:
+        return str(uuid.UUID(str(value))) if value else None
+    except ValueError:
+        return None
+
+
+def bite_post(snapshot: dict) -> dict | None:
+    """The `POST /api/bites` body for a finished Bite job (a JobQueue snapshot), or None while
+    the job has no result. A ContentId that is not a GUID (a test id, an integer) is not a BONC
+    post id: the Bite is then posted as made from scratch."""
+    result = snapshot.get("Result")
+    if not result or snapshot.get("Kind") != "bite":
+        return None
+    source_post_id = _guid(snapshot.get("ContentId"))
+    return {
+        "Title": _clip_title(result.get("Headline") or ""),
+        "Summary": result.get("Summary") or "",
+        "KeyPoints": [],
+        "Hashtags": [t.lstrip("#") for t in result.get("Hashtags") or [] if t.lstrip("#")],
+        "SourcePostId": source_post_id,
+        "SourceType": SOURCE_TYPES.get(snapshot.get("SourceType")) if source_post_id else None,
+    }
