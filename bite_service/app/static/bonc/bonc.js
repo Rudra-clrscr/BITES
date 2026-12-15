@@ -1,6 +1,6 @@
 // BONC Bite in the BONC Network web look - Enhanced Front-End & Admin Portal.
 //
-// Real: summarizer (POST /v1/bite/summary + SSE stream), server length check (POST /v1/bite/measure),
+// Real: summarizer (POST /v1/bite/draft + SSE stream; saving: POST /v1/bite/draft/save), server length check (POST /v1/bite/measure),
 // runtime settings API (GET/POST /v1/bite/settings), and admin logs API (GET /v1/bite/admin/logs).
 // Simulated: members, local state persistence, likes/saves/views.
 "use strict";
@@ -560,6 +560,95 @@ if ($("asName")) $("asName").addEventListener("input", () => { S.me.name = $("as
 if ($("asRole")) $("asRole").addEventListener("input", () => { S.me.role = $("asRole").value.trim(); save(); renderMe(); });
 $("token").value = token();
 $("token").addEventListener("input", () => { try { sessionStorage.setItem("biteToken", $("token").value.trim()); } catch {} });
+
+// ------------------------------------------------------------------ Save to BONC Staging
+// "Post Bite" can also save the Bite straight into the BONC database, through this service's
+// POST /v1/bite/draft/save: Data.BitePost from POST /v1/bite/draft + the author's edits and the
+// card's look, saved as the member whose BONC sign-in token is typed under Demo controls (the
+// service checks it with the BONC backend). The token stays in this tab (sessionStorage).
+const stgToken = () => { try { return sessionStorage.getItem("stgToken") || ""; } catch { return ""; } };
+const stgOn = () => { try { return localStorage.getItem("stgOn") === "1"; } catch { return false; } };
+function stgHeaders(json) { return { ...headers(json), "X-Bonc-Token": stgToken() }; }
+// The demo's card colours and fonts -> the database's Background / Font values (null = app default).
+const STG_BACKGROUND = { blue: "ocean", red: "sunset", green: "forest", purple: "royal", teal: "teal", dark: "night" };
+const STG_FONTS = new Set(["serif", "mono", "hand", "casual", "condensed"]);
+$("stgToken").value = stgToken();
+$("stgToken").addEventListener("input", () => { try { sessionStorage.setItem("stgToken", $("stgToken").value.trim()); } catch {} });
+$("stgOn").checked = stgOn();
+$("stgOn").addEventListener("change", () => { try { localStorage.setItem("stgOn", $("stgOn").checked ? "1" : "0"); } catch {} });
+fetch("/demo/staging").then((r) => r.json()).then((d) => {
+  const st = (d && d.Data) || {};
+  $("stgStatus").textContent = st.Configured ? `→ ${st.Database}` : `(set ${(st.Missing || []).join(" and ")} in .env)`;
+  stgDb = st.Configured ? st.Database : null;
+  $("stgOn").disabled = !st.Configured;
+}).catch(() => { $("stgStatus").textContent = "(unavailable)"; $("stgOn").disabled = true; });
+
+function stgShowLast(bite, ms) {
+  const id = bite && bite.BiteId;
+  $("stgLast").innerHTML = id ? `Last saved: <code>${esc(id)}</code> in ${(ms / 1000).toFixed(1)} s, ` +
+    `${(bite.Hashtags || []).length} hashtags${bite.SourceAuthorId ? ", with its source's writer" : ""}.` : "";
+}
+
+// One line for beside the Publish buttons: whether this Post will also go to the database.
+let stgDb = null;   // the database name, once /demo/staging says saving is set up
+function stgNote() {
+  if (!stgDb) return "Saving to the database is not set up (BITE_DB_* in .env).";
+  return stgOn() ? `Publishing also saves it to ${stgDb}.`
+    : "Not saved to the database: tick \u201cAlso save each posted Bite\u201d under Demo controls.";
+}
+
+// Save to the database when the Demo controls box is ticked. Returns { skipped } (box off),
+// { saved } or { error } - the caller shows the error and does not publish.
+async function stgSaveIfOn(body) {
+  if (!stgOn()) return { skipped: true };
+  const t0 = performance.now();
+  let r, sd;
+  try {
+    r = await fetch("/v1/bite/draft/save", { method: "POST", headers: stgHeaders(true), body: JSON.stringify(body) });
+    sd = await r.json().catch(() => null);
+  } catch { r = null; }
+  if (!r || !r.ok || !sd || !sd.Success) {
+    const why = (sd && (sd.Message || (sd.Data && sd.Data.message))) || "Could not reach the Bite service.";
+    return { error: `Not saved to the database (${r ? r.status : "no answer"}): ${why}` };
+  }
+  stgShowLast(sd.Data, performance.now() - t0);
+  return { saved: sd.Data || {} };
+}
+
+// Delete a Bite's database copy, if it was saved there (bite.dbBiteId), before it goes from the
+// demo. Returns { skipped } (never saved), { deleted } or { error }. "Bite not found" means it is
+// already gone from the database, which is what was wanted.
+async function stgDeleteIfSaved(bite) {
+  if (!bite || !bite.dbBiteId) return { skipped: true };
+  let r, d;
+  try {
+    r = await fetch(`/v1/bite/draft/save/${encodeURIComponent(bite.dbBiteId)}`, { method: "DELETE", headers: stgHeaders(false) });
+    d = await r.json().catch(() => null);
+  } catch { r = null; }
+  if (r && (r.ok || r.status === 404)) { bite.dbBiteId = null; return { deleted: true }; }
+  return { error: `Not deleted from the database (${r ? r.status : "no answer"}): ${(d && d.Message) || "Could not reach the Bite service."}` };
+}
+
+// The body for POST /v1/bite/draft/save: the AI's BitePost, then what the author has on screen now.
+function stgBiteBody({ headline, summary, hashtags, tagline, keyPoints, location }) {
+  const base = cbState.bitePost || {};
+  const photo = cbState.photo || "";
+  const body = {
+    Title: headline,
+    Summary: summary,
+    KeyPoints: keyPoints,
+    Hashtags: hashtags.map((t) => t.replace(/^#/, "")),
+    Background: STG_BACKGROUND[cbState.color] || null,
+    Font: STG_FONTS.has(cbState.font) ? cbState.font : null,
+    Location: location || null,
+    SourcePostId: base.SourcePostId || null,
+    SourceType: base.SourcePostId ? base.SourceType : null,
+  };
+  if (tagline) body.Tagline = tagline;
+  // Only an uploaded path or a web link: the backend refuses a photo picked from the laptop (data:).
+  if (/^https?:\/\//i.test(photo) || photo.startsWith("/uploads/")) body.ImageUrl = photo;
+  return body;
+}
 $("resetDemo").onclick = () => {
   try { localStorage.removeItem(STORE); } catch {}
   S = seed();
@@ -1066,14 +1155,16 @@ function confirmDeleteBite(bite) {
     title: "Delete your BONC Bite?",
     text: "It disappears from the Bites strip and the feed. Your article stays published, and you can make a new Bite from it any time.",
     yes: "Delete Bite", no: "Keep it",
-    onYes: () => {
+    onYes: async () => {
+      const db = await stgDeleteIfSaved(bite);
+      if (db.error) { toast(db.error); return; }
       bite.status = "hidden";
       const log = S.logs && S.logs.find((l) => l.biteId === bite.id);
       if (log) { log.status = "deleted"; log.deletedAt = Date.now(); log.deletedBy = "Author"; }
       save();
       if (!$("viewer").hidden) closeViewer();
       renderAll(); renderAdmin();
-      toast("Bite deleted. Your article is still live.");
+      toast(db.deleted ? "Bite deleted, also from the database. Your article is still live." : "Bite deleted. Your article is still live.");
     },
   });
 }
@@ -1438,7 +1529,7 @@ async function switchFormat(fmt, adv = flow && flow.advanced) {
   stashFormat();
   if (flow.jobId && !flow.done) {
     // Only one job runs at a time on the server: free it for the format the author wants now.
-    fetch(`/v1/bite/summary/${flow.jobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
+    fetch(`/v1/bite/draft/${flow.jobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
   }
   if (flow.abort) flow.abort.abort();
   flow.format = fmt; flow.advanced = adv;
@@ -1478,7 +1569,7 @@ async function openBiteFlow(post, opts = {}) {
            warnings: [], draft: { headline: "", summary: "", hashtags: [] }, generated: null };
   $("biteEditor").hidden = true; $("bRegenerate").hidden = true; $("bPublish").disabled = true;
   $("bWarnings").innerHTML = ""; $("bDetails").innerHTML = ""; $("bFacts").hidden = true;
-  $("footNote").textContent = "Nothing is published until you press Publish Bite.";
+  $("footNote").textContent = "Nothing is published until you press Publish Bite. " + stgNote();
   show("biteModal");
   renderFormatPick();
   if (opts.editOnly && existing) {
@@ -1508,13 +1599,13 @@ async function generate(include = []) {
   if (include.length) payload.IncludeFacts = include;
   let r, body;
   try {
-    r = await fetch("/v1/bite/summary", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
+    r = await fetch("/v1/bite/draft", { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
     body = await r.json();
   } catch { if (flow === my && my.gen === gen) failed("unavailable", "The summarizer can't be reached right now."); return; }
   if (flow !== my || my.gen !== gen) {
     // The author switched format (or closed) while this request was in flight.
     if (body.Success && body.Data.Status !== "succeeded") {
-      fetch(`/v1/bite/summary/${body.Data.JobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
+      fetch(`/v1/bite/draft/${body.Data.JobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
     }
     return;
   }
@@ -1524,7 +1615,7 @@ async function generate(include = []) {
     return failed(body.Data && body.Data.code, esc(body.Message));
   }
   flow.jobId = body.Data.JobId;
-  if (body.Data.Status === "succeeded") return finished(body.Data.Result);
+  if (body.Data.Status === "succeeded") { flow.bitePost = body.Data.BitePost || null; return finished(body.Data.Result); }
   streamJob();
 }
 
@@ -1532,7 +1623,7 @@ async function streamJob(attempt = 0) {
   const my = flow; const gen = my.gen; const ctl = new AbortController(); my.abort = ctl;
   const h = headers(false); if (my.lastEventId) h["Last-Event-ID"] = String(my.lastEventId);
   try {
-    const r = await fetch(`/v1/bite/summary/${my.jobId}/stream`, { headers: h, signal: ctl.signal });
+    const r = await fetch(`/v1/bite/draft/${my.jobId}/stream`, { headers: h, signal: ctl.signal });
     const current = () => flow === my && my.gen === gen;
     if (!r.ok) { const b = await r.json(); if (current()) failed(b.Data && b.Data.code, esc(b.Message)); return; }
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -1573,7 +1664,7 @@ function onEvent(block) {
         : data.Reason === "translating" ? " (the AI kept answering in another language, so it's translating the Bite into your article's language)"
         : data.Reason === "repeated_points" ? " (the first try repeated itself, so it's starting again)" : " (trying again)";
       setBanner("Rewriting…" + attemptNote, "warn"); break;
-    case "done": flow.done = true; finished(data.Result); break;
+    case "done": flow.done = true; flow.bitePost = data.BitePost || null; finished(data.Result); break;
     case "failed": flow.done = true; failed(data.code, esc(data.message)); break;
     case "cancelled": flow.done = true; break;
   }
@@ -1789,7 +1880,7 @@ $("bHashtags").addEventListener("blur", () => {
 
 async function closeFlow() {
   if (flow && flow.jobId && !flow.done) {
-    try { await fetch(`/v1/bite/summary/${flow.jobId}`, { method: "DELETE", headers: headers(false) }); } catch {}
+    try { await fetch(`/v1/bite/draft/${flow.jobId}`, { method: "DELETE", headers: headers(false) }); } catch {}
   }
   if (flow && flow.abort) flow.abort.abort();
   flow = null; hide("biteModal");
@@ -1817,8 +1908,29 @@ $("bPublish").onclick = async () => {
     return;
   }
   const p = flow.post;
+  let dbBiteId = null;
+  if (stgOn()) {
+    btn.disabled = true; btn.textContent = "Saving to the database…";
+    const cover = p.coverImage || "";
+    const stg = await stgSaveIfOn({
+      Title: headline, Summary: summary, KeyPoints: [],
+      Hashtags: hashtags.map((t) => t.replace(/^#/, "")),
+      SourcePostId: (flow.bitePost && flow.bitePost.SourcePostId) || null,
+      SourceType: (flow.bitePost && flow.bitePost.SourcePostId && flow.bitePost.SourceType) || null,
+      ImageUrl: /^https?:\/\//i.test(cover) || cover.startsWith("/uploads/") ? cover : null,
+    });
+    btn.textContent = "Publish Bite";
+    if (stg.error) { btn.disabled = false; setBanner(esc(stg.error), "error"); return; }
+    toast(`Saved to the database (${stg.saved.BiteId})`);
+    dbBiteId = stg.saved.BiteId;
+  }
   const old = (flow.existingBiteId && S.bites.find((x) => x.id === flow.existingBiteId)) || biteFor(p.id);
-  if (old) old.status = "hidden";
+  if (old) {
+    // The new Bite replaces it: its database copy goes too (BONC has no edit, only delete + post).
+    const gone = await stgDeleteIfSaved(old);
+    if (gone.error) toast(`New Bite saved, but the old one is still in the database. ${gone.error}`);
+    old.status = "hidden";
+  }
   const gen = flow.generated;
   const biteCover = p.coverImage || defaultCoverFor(p);
   const isFeedPost = !!postById(p.id);
@@ -1830,7 +1942,7 @@ $("bPublish").onclick = async () => {
     coverImage: biteCover, format: flow.format, advanced: !!flow.advanced,
     editedByAuthor: !gen || gen.headline !== headline || gen.summary !== summary
       || (gen.hashtags || []).join(" ") !== hashtags.join(" "), generated: gen,
-    model: gen && gen.model, promptVersion: gen && gen.promptVersion, charCount: d.Summary.Length,
+    model: gen && gen.model, promptVersion: gen && gen.promptVersion, charCount: d.Summary.Length, dbBiteId,
     language: (flow.result && flow.result.Language) || (old && old.language) || null,
     languageName: (flow.result && flow.result.LanguageName) || (old && old.languageName) || null,
   };
@@ -2285,6 +2397,8 @@ function confirmAdminDelete(biteId) {
 
 async function executeDeleteBite(biteId) {
   const bite = S.bites.find((b) => b.id === biteId);
+  const db = await stgDeleteIfSaved(bite);
+  if (db.error) { toast(db.error); return; }
   if (bite) bite.status = "hidden";
 
   // Mark in logs
@@ -2539,7 +2653,7 @@ $("btnRunSandbox").onclick = async () => {
 };
 
 // ==================================================================
-// CREATE BONC BITE 2-STEP FLOW (BONC Design + POST /v1/bite/summary with "Wait": true)
+// CREATE BONC BITE 2-STEP FLOW (BONC Design + POST /v1/bite/draft with "Wait": true)
 // ==================================================================
 const cbState = {
   step: 1,                  // 1 | 2
@@ -2895,6 +3009,7 @@ function cbResetStep2Fields() {
   cbState.sourceArticle = null;
   cbState.lastPayload = null;
   cbState.result = null;
+  cbState.bitePost = null;
   if ($("cbRegenBtn")) $("cbRegenBtn").hidden = true;
   $("cbTitle2").value = "";
   $("cbSummary2").value = "";
@@ -2949,11 +3064,11 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
     $("cbPreviewRegenBtn").disabled = true;
     $("cbPreviewRegenBtn").textContent = "⏳ Regenerating…";
   }
-  cbSetStatus(statusTarget, isRegen ? "Regenerating Bite with AI…" : `Sending article to AI (<code>POST /v1/bite/summary</code>)…`, "");
+  cbSetStatus(statusTarget, isRegen ? "Regenerating Bite with AI…" : `Sending article to AI (<code>POST /v1/bite/draft</code>)…`, "");
 
   let r, resJson;
   try {
-    r = await fetch("/v1/bite/summary", { method: "POST", headers: headers(true), body: JSON.stringify({ ...payload, Wait: true }) });
+    r = await fetch("/v1/bite/draft", { method: "POST", headers: headers(true), body: JSON.stringify({ ...payload, Wait: true }) });
     resJson = await r.json();
   } catch {
     cbState.busy = false;
@@ -3017,6 +3132,7 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
   cbState.sourceArticle = { title: payload.Title || "", body: payload.Body || "", bodyFormat: payload.BodyFormat || "auto" };
   cbState.lastPayload = payload;
   cbState.result = result;
+  cbState.bitePost = resJson.Data.BitePost || null;
   if (savedStyle) {
     cbState.color = savedStyle.color;
     cbState.font = savedStyle.font;
@@ -3081,7 +3197,7 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
 
   cbGoStep(2);
   const titleNote = result.HeadlineSource === "author" ? " Your title is kept as you wrote it." : "";
-  cbSetStatus("cbStatus", `✨ <b>${isRegen ? "Regenerated Bite ready!" : "AI draft ready!"}</b>${titleNote} Customise your cover, colour, font or text below, preview it, and tap <b>Post Bite</b>.`, "ok");
+  cbSetStatus("cbStatus", `✨ <b>${isRegen ? "Regenerated Bite ready!" : "AI draft ready!"}</b>${titleNote} Customise your cover, colour, font or text below, preview it, and tap <b>Post Bite</b>. ${esc(stgNote())}`, "ok");
   if ($("cbPreviewModal") && !$("cbPreviewModal").hidden) cbOpenPreviewModal();
 }
 
@@ -3509,9 +3625,20 @@ function initCreateBiteTab() {
       return;
     }
 
+    btn.disabled = true;
+    btn.textContent = stgOn() ? "Saving to the database…" : btn.textContent;
+    const stg = await stgSaveIfOn(stgBiteBody({ headline, summary, hashtags, tagline, keyPoints, location }));
+    btn.textContent = "⚡ Post Bite";
+    if (stg.error) { btn.disabled = false; cbSetStatus("cbStatus", esc(stg.error), "error"); return; }
+    const staging = stg.saved || null;
+
     const p = cbState.sourcePost;
     const old = p ? biteFor(p.id) : null;
-    if (old) old.status = "hidden";
+    if (old) {
+      const gone = await stgDeleteIfSaved(old);
+      if (gone.error) toast(`New Bite saved, but the old one is still in the database. ${gone.error}`);
+      old.status = "hidden";
+    }
     const coverImage = cbState.photo || "";
     const gen = cbState.result ? {
       headline: cbState.result.Headline,
@@ -3554,6 +3681,7 @@ function initCreateBiteTab() {
       model: gen && gen.model,
       promptVersion: gen && gen.promptVersion,
       charCount: d.Summary.Length,
+      dbBiteId: staging ? staging.BiteId : null,
     };
     S.bites.push(newBite);
 
@@ -3596,7 +3724,7 @@ function initCreateBiteTab() {
     setFeedTab("bites");
     renderAll();
     renderAdmin();
-    toast("⚡ Your BONC Bite is live!");
+    toast(staging ? `⚡ Bite posted and saved to the database (${staging.BiteId})` : "⚡ Your BONC Bite is live!");
   };
 }
 

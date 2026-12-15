@@ -20,6 +20,12 @@
     GET    /bonc                         BONC-styled demo front end, only with DEMO_PAGE=1
            /v1/bite/settings, /v1/bite/admin/..., /api/userService/..., likes, views, stats:
                                          what /bonc needs, only with DEMO_PAGE=1 (see _DEMO_ONLY)
+    POST   /v1/bite/draft/save           save the author's final Bite straight into the BONC SQL
+                                         Server database (app/bite_store.py), as the member whose
+                                         sign-in token comes with it (app/member_auth.py)
+    DELETE /v1/bite/draft/save/<biteId>  delete it the backend's way (hidden, IsDeleted = 1):
+                                         only its author, or an admin
+    GET    /demo/staging                 whether saving is set up, for the /bonc demo (DEMO_PAGE=1)
 
 Every JSON response is the company `ApiResponse<T>` envelope - `Success`, `Message`, `Data` -
 exactly as the moderation service sends it, with refusals carrying `Data.code`. The contract
@@ -35,12 +41,15 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import uuid
 from pathlib import Path
 
 from flask import (Blueprint, Response, current_app, jsonify, redirect, request, send_from_directory,
                    stream_with_context)
 
 from app.bite_post import bite_post
+from app.bite_store import SaveRefused, parse as parse_bite
+from app.member_auth import AuthUnavailable, InvalidToken
 from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
 from app.hashtags import HASHTAG_MAX_CHARS, MAX_HASHTAGS
 from app.hashtags import check as check_hashtags
@@ -65,7 +74,7 @@ _ENGAGEMENT_MOCKS = frozenset({"bite.user_login", "bite.user_list", "bite.user_m
                                "bite.get_all_stats"})
 _ADMIN_ENDPOINTS = frozenset({"bite.get_settings", "bite.update_settings", "bite.admin_logs",
                               "bite.delete_bite"})
-_DEMO_ONLY = _ENGAGEMENT_MOCKS | _ADMIN_ENDPOINTS
+_DEMO_ONLY = _ENGAGEMENT_MOCKS | _ADMIN_ENDPOINTS | {"bite.staging_status"}
 # No token needed: static pages, health checks, and the engagement mocks (they hold nothing
 # secret and the /bonc page calls them without the tester's token). The admin endpoints still
 # need the token when one is set.
@@ -216,14 +225,96 @@ def create_job():
 def create_draft():
     """A clone of POST /v1/bite/summary - same body, same 202 / `"Wait": true` answers, same
     queue - whose answers also carry `Data.BitePost`: the finished Bite as the body of the BONC
-    backend's `POST /api/bites`. The frontend saves the Bite by sending it there with the
-    member's token, after adding the card's look (Background, Font, Tagline, ImageUrl, Location,
-    mentions). This service never writes to the backend's database. `BitePost` is null until
-    the job has succeeded; the stream's `done` event carries it too."""
+    backend's `POST /api/bites`. When the author posts, the frontend adds their edits and the
+    card's look (Background, Font, Tagline, ImageUrl, Location) and sends it to
+    POST /v1/bite/draft/save, which writes it to the database. `BitePost` is null until the job
+    has succeeded; the stream's `done` event carries it too."""
     article, err = _parse_article()
     if err:
         return err
     return _queue(article, "Bite", create=True)
+
+
+def _member_token() -> str:
+    """The author's BONC sign-in token: X-Bonc-Token, or Authorization when the service itself
+    is open (with SERVICE_TOKEN set, Authorization carries that instead)."""
+    token = request.headers.get("X-Bonc-Token", "").strip()
+    if not token and not _svc().settings.service_token:
+        token = request.headers.get("Authorization", "").strip()
+    return token
+
+
+@bp.post("/v1/bite/draft/save")
+def save_draft():
+    """Save the author's final Bite - the draft's BitePost after their edits, plus the card's
+    look - straight into the BONC database, as the member whose sign-in token comes with it.
+    The body is the backend's POST /api/bites body; the answer is the saved Bite, like the
+    backend's. Mentions are not saved (and notify no one): that stays the backend's."""
+    svc = _svc()
+    if not svc.settings.db.configured or svc.store is None:
+        return _error(503, "db_not_configured", "Saving is off: BITE_DB_SERVER, BITE_DB_NAME and BITE_DB_USER "
+                      "are not set")
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error(400, "invalid_json", "the request body must be a JSON object")
+    try:
+        row = parse_bite(body)
+    except SaveRefused as e:
+        return _error(e.status, e.code, e.message, **({"field": e.field} if e.field else {}))
+    member, err = _signed_in_member("Saving")
+    if err:
+        return err
+    try:
+        saved = svc.store.save(member["UserRowId"], row)
+    except SaveRefused as e:
+        return _error(e.status, e.code, e.message, **({"field": e.field} if e.field else {}))
+    except Exception as e:  # noqa: BLE001 - the database: never a stack trace to the caller
+        log.exception("bite save: database write failed")
+        return _error(503, "db_unavailable", f"the Bite could not be saved to the database ({type(e).__name__})")
+    saved["AuthorName"] = member.get("Name")
+    ignored = [k for k in ("Mentions", "MentionUserIds") if body.get(k)]
+    msg = "Bite posted." + (" Mentions are not saved by this service." if ignored else "")
+    return jsonify(_envelope(saved, msg)), 200
+
+
+def _signed_in_member(action: str):
+    """(member, None) for the request's BONC sign-in token, or (None, error response)."""
+    svc = _svc()
+    if not svc.settings.db.configured or svc.store is None:
+        return None, _error(503, "db_not_configured", f"{action} is off: BITE_DB_SERVER, BITE_DB_NAME and "
+                            "BITE_DB_USER are not set")
+    if svc.members is None:
+        return None, _error(503, "auth_not_configured", f"{action} is off: BONC_BACKEND_URL is not set, so "
+                            "the member's sign-in cannot be checked")
+    try:
+        return svc.members.member(_member_token()), None
+    except InvalidToken as e:
+        return None, _error(401, "member_unauthorized", str(e))
+    except AuthUnavailable as e:
+        log.warning("bite %s: sign-in check failed: %s", action.lower(), e)
+        return None, _error(503, "auth_unavailable", str(e))
+
+
+@bp.delete("/v1/bite/draft/save/<bite_id>")
+def delete_saved(bite_id: str):
+    """Delete a saved Bite the way the backend's DELETE /api/bites/{biteId} does: it is hidden
+    (IsDeleted = 1, DeletedAt), not removed. Only its author, or a member with the Admin or
+    SuperAdmin role. 404 when it is unknown or already deleted, as on the backend."""
+    try:
+        bite_id = str(uuid.UUID(bite_id))
+    except ValueError:
+        return _error(404, "bite_not_found", "Bite not found.")
+    member, err = _signed_in_member("Deleting")
+    if err:
+        return err
+    try:
+        _svc().store.delete(member["UserRowId"], bite_id, admin=bool(member.get("Admin")))
+    except SaveRefused as e:
+        return _error(e.status, e.code, e.message)
+    except Exception as e:  # noqa: BLE001
+        log.exception("bite delete: database write failed")
+        return _error(503, "db_unavailable", f"the Bite could not be deleted ({type(e).__name__})")
+    return jsonify(_envelope({"BiteId": bite_id}, "Bite deleted.")), 200
 
 
 def _queue(item, what: str, create: bool = False):
@@ -673,6 +764,19 @@ def get_all_stats():
     user_id = request.args.get("userId")
     res = _svc().engagement.get_all_stats(user_id=user_id)
     return jsonify(_envelope(res, "All engagement stats.")), 200
+
+
+@bp.get("/demo/staging")
+def staging_status():
+    """For the /bonc demo: whether POST /v1/bite/draft/save can save, and where."""
+    svc = _svc()
+    db = svc.settings.db
+    ready = bool(db.configured and svc.settings.backend_url)
+    missing = [name for name, ok in (("BITE_DB_SERVER/NAME/USER", db.configured),
+                                     ("BONC_BACKEND_URL", svc.settings.backend_url)) if not ok]
+    return jsonify(_envelope({"Configured": ready, "Database": db.database if db.configured else None,
+                              "BackendUrl": svc.settings.backend_url, "Missing": missing},
+                             "Saving is set up." if ready else "Set " + " and ".join(missing) + " in .env.")), 200
 
 
 @bp.get("/demo")

@@ -7,10 +7,12 @@ from dataclasses import dataclass, field
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from app.bite_store import BiteStore
 from app.config import Settings
 from app.engagement import EngagementStore
 from app.jobs import JobQueue
 from app.llm import LlamaServerClient, LlmClient
+from app.member_auth import MemberAuth
 from app.summarizer import Summarizer
 
 
@@ -21,6 +23,8 @@ class BiteService:
     summarizer: Summarizer
     queue: JobQueue
     engagement: EngagementStore = field(default_factory=EngagementStore)
+    store: BiteStore | None = None      # POST /v1/bite/draft/save: None until the database is set
+    members: MemberAuth | None = None   # who a sign-in token belongs to: None without BONC_BACKEND_URL
 
 
 def create_app(settings: Settings | None = None, client: LlmClient | None = None,
@@ -37,7 +41,15 @@ def create_app(settings: Settings | None = None, client: LlmClient | None = None
     app.json.ensure_ascii = False
     app.json.sort_keys = False
     app.config["MAX_CONTENT_LENGTH"] = settings.input.max_body_chars * 4 + 16_384  # UTF-8 worst case
-    app.extensions["bite"] = BiteService(settings, client, summarizer, queue, engagement)
+    app.extensions["bite"] = BiteService(
+        settings, client, summarizer, queue, engagement,
+        store=BiteStore(settings.db) if settings.db.configured else None,
+        members=MemberAuth(settings.backend_url) if settings.backend_url else None)
+
+    store = app.extensions["bite"].store
+    if store is not None and start_worker:
+        import threading
+        threading.Thread(target=store.warm, name="bite-db-warm", daemon=True).start()
 
     from app.api import bp
     app.register_blueprint(bp)

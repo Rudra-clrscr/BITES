@@ -748,6 +748,11 @@
 
       <label class="lbl" for="token" style="margin-top:12px">Service token <span class="muted">(if SERVICE_TOKEN is set)</span></label>
       <input class="input sm" id="token" type="password" autocomplete="off" placeholder="optional">
+
+      <label class="lbl" for="stgToken" style="margin-top:12px">Save to BONC Staging <span class="muted" id="stgStatus">checking…</span></label>
+      <label class="small"><input type="checkbox" id="stgOn"> Also save each posted Bite to the database (<code>POST /v1/bite/draft/save</code>)</label>
+      <input class="input sm" id="stgToken" type="password" autocomplete="off" placeholder="Your BONC sign-in token (AuthToken)" style="margin-top:6px">
+      <div class="small muted" id="stgLast" style="margin-top:6px"></div>
       <div class="demo-actions">
         <a class="btn btn-outline xs" href="/demo" target="_blank" rel="noopener">Developer console</a>
         <button class="btn btn-outline xs" id="resetDemo">Reset demo</button>

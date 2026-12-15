@@ -7,3 +7,6 @@ python-dotenv>=1.0
 # clusters are split, and contracts/bite_length_vectors.json is what catches that.
 regex>=2024.11.6
 # On Linux servers: gunicorn (see deploy/README.md). Not listed here so Windows dev installs work.
+# SQL Server, for POST /v1/bite/draft/save (app/bite_store.py). The driver bundles its own TDS
+# client, so no ODBC driver is needed in the image.
+pymssql>=2.3

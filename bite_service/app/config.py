@@ -10,6 +10,11 @@ Env overrides (all optional):
                       Unset (the BONC setup) means the endpoints are open to all.
                       GET /ready reports `service_auth: open|enforced`.
     DEMO_PAGE         1 to serve the browser demo at /demo (off by default; never in production)
+    BONC_BACKEND_URL  the BONC backend (https://stageapi.boncnetwork.com on Staging). POST
+                      /v1/bite/draft/save asks it who a member's sign-in token belongs to.
+    BITE_DB_SERVER, BITE_DB_PORT (1433), BITE_DB_NAME, BITE_DB_USER, BITE_DB_PASSWORD
+                      the BONC SQL Server database POST /v1/bite/draft/save writes Bites to
+                      (app/bite_store.py). Unset: saving is off (503 db_not_configured).
 
 Values can also come from bite_service/.env (gitignored); real env vars win.
 """
@@ -174,6 +179,28 @@ class Prompts:
 
 
 @dataclass
+class DbSettings:
+    """The BONC SQL Server database Bites are saved to (app/bite_store.py), from env vars only."""
+    server: str | None = None
+    port: int = 1433
+    database: str | None = None
+    user: str | None = None
+    password: str | None = None
+    timeout_sec: int = 15
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.server and self.database and self.user)
+
+    @classmethod
+    def from_env(cls) -> "DbSettings":
+        env = lambda name: (os.environ.get(name) or "").strip() or None  # noqa: E731
+        return cls(server=env("BITE_DB_SERVER"), port=int(env("BITE_DB_PORT") or 1433),
+                   database=env("BITE_DB_NAME"), user=env("BITE_DB_USER"),
+                   password=os.environ.get("BITE_DB_PASSWORD") or None)
+
+
+@dataclass
 class Settings:
     limits: Limits = field(default_factory=Limits)
     retries: Retries = field(default_factory=Retries)
@@ -187,6 +214,8 @@ class Settings:
     prompt_file: Path = PROJECT_ROOT / "config" / "prompts" / "bite_summary.yaml"
     service_token: str | None = None
     demo_page: bool = False
+    backend_url: str | None = None   # BONC_BACKEND_URL: checks the member's token on save
+    db: DbSettings = field(default_factory=DbSettings)
 
     @classmethod
     def load(cls, path: str | os.PathLike | None = None) -> "Settings":
@@ -213,6 +242,8 @@ class Settings:
             prompt_file=prompt_file,
             service_token=os.environ.get("SERVICE_TOKEN") or None,
             demo_page=os.environ.get("DEMO_PAGE") == "1",
+            backend_url=(os.environ.get("BONC_BACKEND_URL") or "").strip().rstrip("/") or None,
+            db=DbSettings.from_env(),
         )
 
     def prompts(self) -> Prompts:

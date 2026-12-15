@@ -348,10 +348,10 @@ paths:
         finished Bite as the body of the BONC backend's `POST /api/bites` (null until the job
         has succeeded; the stream's `done` event carries it too).
 
-        **This service saves nothing.** The frontend saves the Bite by sending `BitePost` to
-        `POST /api/bites` with the member's own token, after adding what only the app knows:
-        `Background`, `Font`, `Tagline` (+ `TaglineStyle`, `TaglineX`, `TaglineY`), `ImageUrl`,
-        `Location`, `Mentions` / `MentionUserIds`, and `KeyPoints` if the card shows any.
+        **Saving:** when the author posts, the frontend sends `BitePost` with their edits and
+        what only the app knows - `Background`, `Font`, `Tagline` (+ `TaglineStyle`, `TaglineX`,
+        `TaglineY`), `ImageUrl`, `Location`, and `KeyPoints` if the card shows any - to
+        `POST /v1/bite/draft/save`, which writes it to the database.
 
         | `BitePost` field | From |
         |---|---|
@@ -401,6 +401,142 @@ paths:
               schema: {$ref: "#/components/schemas/ErrorEnvelope"}
         "504":
           description: "`timeout` (`Wait` only); the job may still be running."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+
+  /v1/bite/draft/save:
+    post:
+      tags: [Bites]
+      summary: Save the author's final Bite to the database
+      description: |
+        Writes the Bite straight into the BONC SQL Server database (`dbo.Bites`, and its
+        hashtags in `dbo.Hashtags` / `dbo.HashtagUsages`), in one transaction, the way the
+        backend's own `POST /api/bites` stores it. Call it when the author presses Post.
+
+        **Who the author is** comes only from the member's BONC sign-in token (the `AuthToken`
+        of `POST /api/userService/login`), checked with the BONC backend's `getUserDetail`.
+        Send it as `X-Bonc-Token: <token>` (or as `Authorization: Bearer <token>` while this
+        service has no `SERVICE_TOKEN`). An `AuthorId` in the body is ignored.
+
+        The body is `Data.BitePost` from `POST /v1/bite/draft` with the author's edits and the
+        card's look: the same body as the backend's `POST /api/bites`, with its rules and error
+        messages. `#words` in `Summary` are added to the hashtags. With a `SourcePostId`, the
+        source's writer is looked up (articles first, then posts) and saved as `SourceAuthorId`.
+
+        **Not done here:** @mentions and their notifications (`Mentions`, `MentionUserIds` are
+        ignored). Off (`503 db_not_configured`) until `BITE_DB_*` and `BONC_BACKEND_URL` are set.
+      operationId: saveBite
+      parameters:
+        - name: X-Bonc-Token
+          in: header
+          required: true
+          schema: {type: string}
+          description: The member's BONC sign-in token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Title, Summary]
+              properties:
+                Title: {type: string, maxLength: 150}
+                Summary: {type: string, description: "At most 750 characters (spaces not counted)."}
+                Tagline: {type: string, maxLength: 60}
+                TaglineStyle: {type: string, enum: [sunny, light, dark, brand]}
+                TaglineX: {type: number, minimum: -1, maximum: 1}
+                TaglineY: {type: number, minimum: -1, maximum: 1}
+                KeyPoints: {type: array, maxItems: 3, items: {type: string, maxLength: 100}}
+                ImageUrl: {type: string, description: "An uploaded photo path (/uploads/...) or an https link."}
+                Background: {type: string, enum: [ocean, sunset, forest, royal, teal, night]}
+                Font: {type: string, enum: [serif, mono, hand, casual, condensed]}
+                Location: {type: string, maxLength: 200}
+                Hashtags: {type: array, maxItems: 30, items: {type: string, maxLength: 100}}
+                SourcePostId: {type: string, format: uuid}
+                SourceType: {type: string, enum: [Article, Quick BONC]}
+            example:
+              Title: GreenPack opens second Pune plant
+              Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people. #Packaging
+              Hashtags: [GreenPack, Pune]
+              Background: ocean
+              Font: serif
+              Location: Pune, Maharashtra
+              SourcePostId: 71c4f934-2456-4bf1-b10b-37ea5b216c3f
+              SourceType: Article
+      responses:
+        "200":
+          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceAuthorId`, `CreatedAt`, counters 0, `IsMine: true`)."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Envelope"}
+        "400":
+          description: "A rule is broken (`Message` is the backend's text, e.g. `Title is required.`), or `too_long_for_database`: the text is longer than the database column holds."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "401":
+          description: "`member_unauthorized`: no sign-in token, or the backend refused it."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "403":
+          description: "`member_not_active`."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "404":
+          description: "`source_not_found`: The original post or article was not found."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "503":
+          description: "`db_not_configured`, `auth_not_configured`, `auth_unavailable` or `db_unavailable`. Nothing was saved."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+
+  /v1/bite/draft/save/{bite_id}:
+    delete:
+      tags: [Bites]
+      summary: Delete a saved Bite
+      description: |
+        The backend's delete: the Bite is hidden (`IsDeleted = 1`, `DeletedAt`), not removed,
+        and its hashtag links stay. Only its author, or a member with the `Admin` or
+        `SuperAdmin` role, with their BONC sign-in token in `X-Bonc-Token`.
+      operationId: deleteBite
+      parameters:
+        - name: bite_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: X-Bonc-Token
+          in: header
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: "`Bite deleted.`"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Envelope"}
+        "401":
+          description: "`member_unauthorized`."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "403":
+          description: "`not_the_author`: Only the author can delete this Bite."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "404":
+          description: "`bite_not_found`: Bite not found (unknown, or already deleted)."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "503":
+          description: "Deleting is off, or the database could not be reached. Nothing changed."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorEnvelope"}
