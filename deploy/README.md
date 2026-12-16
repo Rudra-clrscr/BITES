@@ -88,6 +88,14 @@ sudo bash deploy/bench.sh          # prompt and write speed at several thread co
 Put the thread count with the best write speed into `OLLAMA_NUM_THREAD`, then run `model.sh` as
 above. Run the benchmark twice: Contabo vCPUs are shared.
 
+**On a box shared with BONC_Legal** (the stage VPS: 8 vCPUs), keep the two models' thread counts
+at or under the vCPU count: `OLLAMA_NUM_THREAD=4` here (the default) and in BONC_Legal's
+`deploy/.env`. The fastest count for one model alone is the wrong one here. When a Bite and a
+resume ran at the same time with 6 threads each, both fell to about 1 token/s: the resume took
+6.5 minutes instead of 2, and the Bite ran past the caller's timeout and was cancelled. With
+4 + 4, measured on 16 Dec 2026 with both running at once: the resume wrote 7.6 tokens/s (2 min
+in all) and the Bite finished in 2 min.
+
 The Modelfile replaces Qwen3.5's own defaults (temperature 1, top_p 0.95, presence_penalty 1.5),
 which are its thinking-mode settings. It uses a low temperature, Qwen's non-thinking top_p and
 top_k, and no presence penalty. With Qwen's default penalty of 1.5, Bites dropped figures from

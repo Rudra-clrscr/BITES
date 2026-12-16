@@ -20,7 +20,7 @@ env_get() {
 
 MODEL="$(env_get OLLAMA_MODEL qwen3.5:2b)"
 BITE_MODEL="$(env_get BITE_MODEL bonc-bg-ai)"
-THREADS="$(env_get OLLAMA_NUM_THREAD 6)"
+THREADS="$(env_get OLLAMA_NUM_THREAD 4)"   # 4: shares 8 vCPUs with BONC_Legal (deploy/.env.example)
 CTX="$(env_get OLLAMA_NUM_CTX 6144)"
 [[ "$THREADS" =~ ^[0-9]+$ ]] || { echo "OLLAMA_NUM_THREAD must be a number" >&2; exit 1; }
 [[ "$CTX" =~ ^[0-9]+$ ]] || { echo "OLLAMA_NUM_CTX must be a number" >&2; exit 1; }
