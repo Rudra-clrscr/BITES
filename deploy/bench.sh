@@ -4,6 +4,7 @@
 #   read   prompt processing, tokens/s  -> time to first token ~ prompt tokens / this
 #   write  generation, tokens/s         -> a ~250-token Bite at 8 t/s is ~30 s
 # Pick the count with the best write speed, put it in OLLAMA_NUM_THREAD in deploy/.env, then
+# (on a box shared with BONC_Legal, keep the two counts together within nproc - deploy/README.md)
 #   sudo bash deploy/model.sh && sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env restart bite-api
 # Run it when no Bites are being made (it shares the model), and twice: Contabo vCPUs are shared,
 # and a noisy neighbour shows up as a big difference between runs.
