@@ -8,15 +8,11 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="$REPO_DIR/deploy/.env"
-COMPOSE=(docker compose -f "$REPO_DIR/deploy/docker-compose.yml" --env-file "$ENV_FILE")
-
-env_get() {
-  local v
-  v="$(grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"
-  v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
-  printf '%s' "${v:-${2:-}}"
-}
+. "$REPO_DIR/deploy/_common.sh"
+init_deploy_target
+[[ "$DEPLOY_ENV" == staging ]] \
+  || die "This is the production copy: it uses staging's model. Run model.sh in the staging clone (/opt/bonc-bite), then restart prod's API: sudo docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env restart bite-api"
+check_staging_ownership
 
 MODEL="$(env_get OLLAMA_MODEL qwen3.5:2b)"
 BITE_MODEL="$(env_get BITE_MODEL bonc-bg-ai)"

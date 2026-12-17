@@ -6,6 +6,11 @@
 #   cd /opt/bonc-bite && sudo cp deploy/.env.example deploy/.env && sudo nano deploy/.env
 #   sudo bash deploy/setup.sh
 #
+# Production copy on the same server (uses staging's Ollama and model; see deploy/README.md):
+#   sudo git clone <this repo> /opt/bonc-bite-prod
+#   cd /opt/bonc-bite-prod && sudo cp deploy/.env.prod.example deploy/.env && sudo nano deploy/.env
+#   sudo bash deploy/setup.sh
+#
 # It installs Docker / nginx / certbot if missing, starts Ollama and the Bite API in Docker (the API
 # bound to 127.0.0.1, Ollama not published at all), pulls the model, adds an nginx site for $DOMAIN
 # and gets a Let's Encrypt certificate. It never stops or edits other nginx sites or containers
@@ -14,29 +19,19 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="$REPO_DIR/deploy/.env"
-COMPOSE=(docker compose -f "$REPO_DIR/deploy/docker-compose.yml" --env-file "$ENV_FILE")
-SITE=bonc-bite
-
-say()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
-warn() { printf '\033[1;33mWARNING:\033[0m %s\n' "$*"; }
-die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
-env_get() {
-  local v
-  v="$(grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"
-  v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
-  printf '%s' "${v:-${2:-}}"
-}
+. "$REPO_DIR/deploy/_common.sh"
 
 [[ $EUID -eq 0 ]] || die "Run as root: sudo bash deploy/setup.sh"
-[[ -f "$ENV_FILE" ]] || die "Missing deploy/.env. Copy deploy/.env.example to deploy/.env and fill it in."
+[[ -f "$ENV_FILE" ]] || die "Missing deploy/.env. Copy deploy/.env.example (staging) or deploy/.env.prod.example (production) to deploy/.env and fill it in."
+init_deploy_target
+COMPOSE_REL="${COMPOSE_FILE#"$REPO_DIR"/}"
 
 DOMAIN="$(env_get DOMAIN)"
 EMAIL="$(env_get CERTBOT_EMAIL)"
 # Optional: serve the API under a path of a domain another nginx site already serves (e.g. /svm/bites).
 PREFIX="$(env_get URL_PREFIX)"; PREFIX="${PREFIX%/}"
 TOKEN="$(env_get SERVICE_TOKEN)"
-APP_PORT="$(env_get APP_PORT 8090)"
+APP_PORT="$(env_get APP_PORT "$DEFAULT_APP_PORT")"
 MODEL="$(env_get OLLAMA_MODEL qwen3.5:2b)"
 BITE_MODEL="$(env_get BITE_MODEL bonc-bg-ai)"
 
@@ -50,16 +45,23 @@ if [[ -n "$TOKEN" ]]; then
     || die "SERVICE_TOKEN in deploy/.env is too short: use openssl rand -hex 32, or leave it empty for an open API"
 fi
 [[ "$APP_PORT" =~ ^[0-9]+$ ]] || die "APP_PORT must be a number"
+check_staging_ownership
 
-say "Checking the server"
+say "Checking the server ($DEPLOY_ENV copy, nginx $SITE, port $APP_PORT)"
 . /etc/os-release
 [[ "${ID:-}" == ubuntu ]] || warn "Written for Ubuntu; this is ${PRETTY_NAME:-unknown}."
 avail_mb="$(free -m | awk '/^Mem:/ {print $7}')"
 total_mb="$(free -m | awk '/^Mem:/ {print $2}')"
 disk_gb="$(df -BG --output=avail "$REPO_DIR" | tail -n1 | tr -dc 0-9)"
 echo "CPUs: $(nproc) | RAM: ${avail_mb} MB free of ${total_mb} MB | Disk free: ${disk_gb} GB"
-(( avail_mb >= 4500 )) || warn "About 4.5 GB of free RAM is needed (the model ~3 GB, the API and Docker the rest). With ${avail_mb} MB free the server may swap."
-(( disk_gb >= 9 )) || die "At least 9 GB of free disk is needed (Ollama image ~3 GB, model ~3 GB, API image ~0.3 GB)."
+if [[ "$DEPLOY_ENV" == prod ]]; then
+  # Only the API: the model is staging's, already in memory.
+  (( avail_mb >= 600 )) || warn "About 600 MB of free RAM is needed for the API. With ${avail_mb} MB free the server may swap."
+  (( disk_gb >= 2 )) || die "At least 2 GB of free disk is needed (API image ~0.3 GB, build cache)."
+else
+  (( avail_mb >= 4500 )) || warn "About 4.5 GB of free RAM is needed (the model ~3 GB, the API and Docker the rest). With ${avail_mb} MB free the server may swap."
+  (( disk_gb >= 9 )) || die "At least 9 GB of free disk is needed (Ollama image ~3 GB, model ~3 GB, API image ~0.3 GB)."
+fi
 
 port_owner() { ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -n1 | cut -d'"' -f2; }
 for p in 80 443; do
@@ -84,8 +86,14 @@ if ((${#pkgs[@]})); then
 fi
 systemctl enable --now docker nginx
 
-say "Starting Ollama and pulling the model ($MODEL)"
-bash "$REPO_DIR/deploy/model.sh"
+if [[ "$DEPLOY_ENV" == prod ]]; then
+  say "Checking staging's Ollama ($OLLAMA_CONTAINER), which the production copy uses"
+  ensure_shared_ollama
+  echo "$OLLAMA_CONTAINER is running and has $BITE_MODEL."
+else
+  say "Starting Ollama and pulling the model ($MODEL)"
+  bash "$REPO_DIR/deploy/model.sh"
+fi
 
 say "Building and starting the Bite API"
 "${COMPOSE[@]}" up -d --build bite-api
@@ -104,7 +112,10 @@ grep -q '"status": *"ready"' <<<"$ready" || die "The API is up but the model is 
 say "Loading the model into memory (the first Bite would otherwise pay for it)"
 # </dev/null: without a terminal, `ollama run` also reads its stdin as part of the prompt and
 # would wait for input forever. --think=false: a quick answer, as the API asks for (no thinking).
-if "${COMPOSE[@]}" exec -T ollama ollama run --think=false "$BITE_MODEL" "Say OK." </dev/null >/dev/null; then
+# Prod: staging's Ollama, which keeps the model loaded anyway.
+if [[ "$DEPLOY_ENV" == prod ]]; then warm=(docker exec -i "$OLLAMA_CONTAINER")
+else warm=("${COMPOSE[@]}" exec -T ollama); fi
+if "${warm[@]}" ollama run --think=false "$BITE_MODEL" "Say OK." </dev/null >/dev/null; then
   echo "Loaded."
 else
   warn "Could not warm the model up; the first Bite will load it instead."
@@ -161,14 +172,14 @@ EOF
   fi
   say "Done"
   cat <<EOF
-The Bite API is running at https://$DOMAIN$PREFIX/  (model: BONC B&G AI; the rest of $DOMAIN is untouched)
+The Bite API ($DEPLOY_ENV) is running at https://$DOMAIN$PREFIX/  (model: BONC B&G AI; the rest of $DOMAIN is untouched)
 
   API docs:      https://$DOMAIN$PREFIX/docs   (Swagger UI; the spec is https://$DOMAIN$PREFIX/openapi.yaml)
   Create a Bite: POST https://$DOMAIN$PREFIX/v1/bite/summary
   Ready check:   curl -s https://$DOMAIN$PREFIX/ready
   Auth:          $( [[ -n "$TOKEN" ]] && echo "every /v1/bite call needs  Authorization: Bearer <SERVICE_TOKEN from deploy/.env>" || echo "none - the API is open to all (set SERVICE_TOKEN in deploy/.env to lock it)")
 
-  Logs:          sudo docker compose -f deploy/docker-compose.yml logs -f bite-api
+  Logs:          sudo docker compose -f $COMPOSE_REL logs -f bite-api
   Update:        sudo bash deploy/update.sh
 EOF
   exit 0
@@ -211,13 +222,13 @@ fi
 
 say "Done"
 cat <<EOF
-The Bite API is running at https://$DOMAIN  (model: BONC B&G AI - Ollama "$BITE_MODEL", built on $MODEL)
+The Bite API ($DEPLOY_ENV) is running at https://$DOMAIN  (model: BONC B&G AI - Ollama "$BITE_MODEL", built on $MODEL)
 
   API docs:      https://$DOMAIN/docs   (Swagger UI; the spec is https://$DOMAIN/openapi.yaml)
   Ready check:   curl -s https://$DOMAIN/ready
   Auth:          $( [[ -n "$TOKEN" ]] && echo "every /v1/bite call needs  Authorization: Bearer <SERVICE_TOKEN from deploy/.env>" || echo "none - the API is open to all (set SERVICE_TOKEN in deploy/.env to lock it)")
 
-  Logs:          sudo docker compose -f deploy/docker-compose.yml logs -f bite-api
-  Threads:       sudo bash deploy/bench.sh     (then OLLAMA_NUM_THREAD in deploy/.env, sudo bash deploy/model.sh)
+  Logs:          sudo docker compose -f $COMPOSE_REL logs -f bite-api
+  Threads:       sudo bash deploy/bench.sh     (staging copy; then OLLAMA_NUM_THREAD in deploy/.env, sudo bash deploy/model.sh)
   Update:        sudo bash deploy/update.sh
 EOF
