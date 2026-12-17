@@ -7,6 +7,7 @@ for the existing summary endpoints.
 | | |
 |---|---|
 | **Staging base URL** | `https://boncaistageapi.boncnetwork.com/svm/bites` |
+| **Production base URL** | `https://boncaiprodapi.boncnetwork.com/svm/bites`: same paths and answers; saves to the production database. A job is only found at the address it was created on. |
 | **Swagger UI** | `<base URL>/docs` |
 | **All endpoints** | [API_ENDPOINTS.md](API_ENDPOINTS.md) |
 
@@ -305,13 +306,15 @@ What the teams should know:
 
 ## 6. Setting it up (server)
 
-Saving is off (`503`) until these are set in `deploy/.env` on the VPS:
+Saving is off (`503`) until these are set in `deploy/.env` on the VPS. Staging and production
+each have their own `deploy/.env` (production: `/opt/bonc-bite-prod`, see
+[deploy/README.md](../deploy/README.md#production-copy-boncaiprodapiboncnetworkcomsvmbites)):
 
 | Setting | Value |
 |---|---|
-| `BONC_BACKEND_URL` | `https://stageapi.boncnetwork.com` (Staging): used to check sign-in tokens |
+| `BONC_BACKEND_URL` | `https://stageapi.boncnetwork.com` (Staging), the production backend on production: used to check sign-in tokens |
 | `BITE_DB_SERVER`, `BITE_DB_PORT` | the BONC SQL Server and its port (1433) |
-| `BITE_DB_NAME` | `RN_BoncNetwork_Staging` (or Prod) |
+| `BITE_DB_NAME` | `RN_BoncNetwork_Staging` (Staging), the production database on production |
 | `BITE_DB_USER`, `BITE_DB_PASSWORD` | the service's own login, `bonc_bite_service`, never `sa` |
 
 [db/bite_service_login.sql](../db/bite_service_login.sql) creates that login with only what it

@@ -56,6 +56,85 @@ include snippets/bonc-bite.conf;
 Then `sudo nginx -t && sudo systemctl reload nginx` and run `setup.sh` again to check it. nginx
 uses the longest matching path, so `/svm/bites/` goes to this API even next to BONC_Legal's `/svm/`.
 
+## Production copy (`boncaiprodapi.boncnetwork.com/svm/bites`)
+
+Production runs on the same server as staging, in a second clone, the same way BONC_Legal's
+production copy does. `boncaiprodapi.boncnetwork.com` already serves BONC_Legal's production
+resume autofill (`/svm/`) and the AI moderation API. The Bite API goes under `/svm/bites` and
+leaves both untouched.
+
+| | Staging | Production |
+|---|---|---|
+| URL | `https://boncaistageapi.boncnetwork.com/svm/bites` | `https://boncaiprodapi.boncnetwork.com/svm/bites` |
+| Clone | `/opt/bonc-bite` | `/opt/bonc-bite-prod` |
+| `deploy/.env` from | `.env.example` | `.env.prod.example` (`DEPLOY_ENV=prod`) |
+| Compose | `docker-compose.yml`, project `bonc-bite` | `docker-compose.prod.yml`, project `bonc-bite-prod` |
+| Containers | `bonc-bite-ollama-1`, `bonc-bite-bite-api-1` | `bonc-bite-prod-bite-api-1` only |
+| Port (127.0.0.1) | 8090 | 8091 |
+| nginx snippet | `snippets/bonc-bite.conf` | `snippets/bonc-bite-prod.conf` |
+| Backend and database | staging | production |
+
+**Production has no Ollama of its own.** It calls staging's `bonc-bite-ollama-1` over the
+`bonc-bite_default` network and uses the model staging built. A second Ollama would hold another
+~3 GB copy of the model and add 4 more threads to a box whose 8 vCPUs already run 4 for the Bite
+model and 4 for the resume model. Above 8, every model on the box drops to about 1 token/s.
+What sharing means:
+- Staging must be running for production to work.
+- Ollama makes one Bite at a time, so a production Bite waits while a staging one is written.
+  Production's `EstimatedWaitSec` counts only production's own queue.
+- Model changes (`OLLAMA_NUM_THREAD`, `bite.Modelfile`, `OLLAMA_MODEL`) are made in the staging
+  clone and apply to both. `model.sh` and `bench.sh` refuse to run in the production clone.
+- A staging `update.sh` can restart Ollama: production Bites being written at that moment fail.
+  Update staging when production is quiet.
+- The prompts and code are each clone's own: production runs the commit its clone is on.
+
+### Install
+
+The staging copy must be running first.
+
+```bash
+sudo git clone https://github.com/Rudra-clrscr/BITES.git /opt/bonc-bite-prod
+cd /opt/bonc-bite-prod && sudo cp deploy/.env.prod.example deploy/.env && sudo nano deploy/.env
+#   BONC_BACKEND_URL  the production backend (BONC_Legal's prod copy calls the same one:
+#                     sudo grep LEGAL_AUTH_VERIFY_URL /opt/bonc-legal-prod/deploy/.env)
+#   BITE_DB_*         the production database and the service's own login on it
+sudo bash deploy/setup.sh
+```
+
+The first run checks staging's Ollama and model, builds and starts the production API, and writes
+`/etc/nginx/snippets/bonc-bite-prod.conf`. It then prints the site file that serves
+`boncaiprodapi.boncnetwork.com` (BONC_Legal's `bonc-legal-prod`) and stops. Add one line to that
+file's HTTPS (`listen 443`) server block, next to the other `include snippets/...` lines:
+
+```
+include snippets/bonc-bite-prod.conf;
+```
+
+Add it once: a second copy of the line makes nginx refuse to start, which takes down every API on
+the domain. Then:
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+sudo bash deploy/setup.sh          # again: checks https://boncaiprodapi.boncnetwork.com/svm/bites/ready
+```
+
+**Saving to the production database.** `db/bite_save_schema.sql` and `db/bite_service_login.sql`
+start with `USE RN_BoncNetwork_Staging`. To run them against production, change that line to the
+production database's name. Until `BONC_BACKEND_URL` and `BITE_DB_*` are set, the production API
+makes Bites, and `POST /v1/bite/draft/save` answers 503.
+
+### Update and run
+
+```bash
+cd /opt/bonc-bite-prod && sudo bash deploy/update.sh    # pulls main, rebuilds and restarts the API only
+sudo docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env logs -f bite-api
+curl -s https://boncaiprodapi.boncnetwork.com/svm/bites/ready
+```
+
+In the production clone every `docker compose` command takes `-f deploy/docker-compose.prod.yml`.
+If either clone is run without the right `DEPLOY_ENV`, the scripts stop instead of taking over the
+other copy's containers.
+
 ## The model
 
 `deploy/model.sh` builds BONC B&G AI, under the Ollama name `bonc-bg-ai` (`BITE_MODEL`), from three parts:
@@ -136,9 +215,11 @@ sudo ufw allow from <DOTNET_SERVER_IP> to any port 443 proto tcp
 
 | File | What |
 |---|---|
-| `docker-compose.yml` | The two containers |
-| `.env.example` | Copy to `deploy/.env` (git-ignored): domain, token, model, threads |
-| `setup.sh` / `update.sh` | First install / update |
+| `docker-compose.yml` | The two containers (staging) |
+| `docker-compose.prod.yml` | Production: the API only, on staging's Ollama |
+| `.env.example` / `.env.prod.example` | Copy to `deploy/.env` (git-ignored): staging / production |
+| `setup.sh` / `update.sh` | First install / update (either copy, from `DEPLOY_ENV`) |
+| `_common.sh` | Shared by the scripts: reads `deploy/.env`, picks staging or production |
 | `model.sh` | Pulls the base model and builds BONC B&G AI (`bonc-bg-ai`) |
 | `bite.Modelfile` | The Bite model's settings |
 | `bench.sh` | Thread-count benchmark |

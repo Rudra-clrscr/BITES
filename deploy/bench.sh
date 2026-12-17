@@ -14,8 +14,9 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="$REPO_DIR/deploy/.env"
-COMPOSE=(docker compose -f "$REPO_DIR/deploy/docker-compose.yml" --env-file "$ENV_FILE")
+. "$REPO_DIR/deploy/_common.sh"
+init_deploy_target
+[[ "$DEPLOY_ENV" == staging ]] || die "Run bench.sh in the staging clone (/opt/bonc-bite): the production copy has no Ollama of its own."
 MODEL="$(grep -E '^OLLAMA_MODEL=' "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"
 MODEL="${MODEL:-qwen3.5:2b}"
 BITE_MODEL="$(grep -E '^BITE_MODEL=' "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"

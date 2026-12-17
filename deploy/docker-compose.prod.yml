@@ -1,0 +1,44 @@
+# The production copy of the Bite API (https://boncaiprodapi.boncnetwork.com/svm/bites), on the same
+# CPU server as staging and BONC_Legal. Cloned to /opt/bonc-bite-prod, run with DEPLOY_ENV=prod in
+# its deploy/.env through deploy/setup.sh or deploy/update.sh, or by hand:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+#
+# No Ollama here: it calls staging's (bonc-bite-ollama-1, over the bonc-bite_default network) and
+# its model BONC B&G AI. A second Ollama would hold a second ~3 GB copy of the model, and with
+# 4 more threads the box's 8 vCPUs would be oversubscribed (4 Bite + 4 resume already): every model
+# on it falls to ~1 token/s when they run at once. Staging's Ollama makes one Bite at a time, so a
+# prod Bite waits while a staging Bite is being written.
+name: bonc-bite-prod
+
+services:
+  bite-api:
+    build:
+      context: ..
+      dockerfile: bite_service/Dockerfile
+    # Its own tag: building prod must never replace the image staging runs.
+    image: bonc-bite-prod:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://bonc-bite-ollama-1:11434}
+      LLM_MODEL: ${BITE_MODEL:-bonc-bg-ai}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-}
+      DEMO_PAGE: "0"
+      GUNICORN_BIND: 0.0.0.0:8090
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-32}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8091}:8090"
+    networks:
+      - default
+      - shared-ollama
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+networks:
+  shared-ollama:
+    external: true
+    name: ${OLLAMA_NETWORK:-bonc-bite_default}
