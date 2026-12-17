@@ -11,10 +11,10 @@ GRANT SELECT, INSERT ON dbo.Bites TO bonc_bite_service;            -- SELECT: OU
 GRANT UPDATE ON dbo.Bites (IsDeleted, DeletedAt) TO bonc_bite_service; -- delete = hide, nothing else
 GRANT SELECT, INSERT, UPDATE ON dbo.Hashtags TO bonc_bite_service; -- UPDATE: UsageCount + 1
 GRANT SELECT, INSERT ON dbo.HashtagUsages TO bonc_bite_service;
--- read only these columns: the author's state, and a source's writer
+-- read only these columns: the author's state, and a source's writer and slug (Slug: since 17 Dec)
 GRANT SELECT ON dbo.BoncUser (UserRowId, IsActive, IsDeleted) TO bonc_bite_service;
-GRANT SELECT ON dbo.Articles (Id, UserId, IsDeleted) TO bonc_bite_service;
-GRANT SELECT ON dbo.NetworkArticles (Id, UserId, IsDeleted) TO bonc_bite_service;
+GRANT SELECT ON dbo.Articles (Id, UserId, IsDeleted, Slug) TO bonc_bite_service;
+GRANT SELECT ON dbo.NetworkArticles (Id, UserId, IsDeleted, Slug) TO bonc_bite_service;
 GRANT SELECT ON dbo.Posts (Id, UserRowId, IsDeleted) TO bonc_bite_service;
 GRANT SELECT ON dbo.GroupPosts (Id, UserId, IsDeleted) TO bonc_bite_service;
 GO

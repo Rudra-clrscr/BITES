@@ -7,7 +7,7 @@ language. It runs the **BONC B&G AI** model.
 | | |
 |---|---|
 | **Staging base URL** | `https://boncaistageapi.boncnetwork.com/svm/bites` |
-| **Production base URL** | `https://boncaiprodapi.boncnetwork.com/svm/bites`: same paths and answers; saves to the production database. A job is only found at the address it was created on. |
+| **Production base URL** | `https://boncaiprodapi.boncnetwork.com/svm/bites`: same paths and answers; saves to the production database. A job is only found at the address it was created on. See [PRODUCTION_API.md](PRODUCTION_API.md). |
 | **Swagger UI** | `<base URL>/docs` ("Try it out" calls the live API) |
 | **OpenAPI spec** | `<base URL>/openapi.yaml` |
 | **Full contract** | [contracts/bite_summary_api.md](../contracts/bite_summary_api.md) |

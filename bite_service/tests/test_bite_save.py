@@ -15,6 +15,8 @@ from tests.test_api import make_app
 AUTHOR = "adedd200-b6a3-4d12-86a2-6d383f178865"
 ARTICLE = "71c4f934-2456-4bf1-b10b-37ea5b216c3f"
 ARTICLE_WRITER = "01e94826-352a-4f6c-993b-43ec8fbd9453"
+NETWORK_ARTICLE = "3f0b1c2d-8e4a-4b6f-9c1d-2a7e5f9b0c11"
+NETWORK_WRITER = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 
 
 def jwt(user=AUTHOR):
@@ -31,6 +33,8 @@ class FakeDb:
         self.hashtags = {1: {"Name": "bonc", "UsageCount": 7}}
         self.members = {AUTHOR: (True, False)}
         self.articles = {ARTICLE: ARTICLE_WRITER}
+        self.network_articles = {NETWORK_ARTICLE: NETWORK_WRITER}
+        self.slugs = {ARTICLE: "greenpack-opens-second-pune-plant", NETWORK_ARTICLE: "edge-ai-moves-off-the-cloud"}
         self.widths = {"Title": 150, "Summary": 1000, "KeyPoints": 1000, "Location": 200, "ImageUrl": 1000, "Tagline": 60}
         self.fail_on = None
 
@@ -83,17 +87,19 @@ class FakeCursor:
         active, deleted = db.members.get(author, (False, True))
         if not active or deleted:
             raise RuntimeError("(50001, b'member_not_active')")
-        src_type = src_author = None
+        src_type = src_author = src_slug = None
         if src:
             if kind in (None, "Article") and src in db.articles:
-                src_type, src_author = "Article", db.articles[src]
+                src_type, src_author, src_slug = "Article", db.articles[src], db.slugs.get(src)
+            elif kind in (None, "Article") and src in db.network_articles:
+                src_type, src_author, src_slug = "NetworkArticle", db.network_articles[src], db.slugs.get(src)
             if src_type is None:
                 raise RuntimeError("(50002, b'source_not_found')")
         if "ROLLBACK TRANSACTION" in sql:
             db.dry_runs += 1
         else:
             db.bites.append({"BiteId": bite, "AuthorId": author, **values, "SourcePostId": src,
-                             "SourceType": src_type, "SourceAuthorId": src_author})
+                             "SourceType": src_type, "SourceAuthorId": src_author, "SourceSlug": src_slug})
             for tag in tags:
                 found = [i for i, t in db.hashtags.items() if t["Name"] == tag]
                 if found:
@@ -102,7 +108,7 @@ class FakeCursor:
                     found = [max(db.hashtags) + 1]
                     db.hashtags[found[0]] = {"Name": tag, "UsageCount": 1}
                 db.usages.append((min(found), "bite", bite))
-        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author)]
+        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug)]
 
     def fetchone(self):
         return self.rows.pop(0) if self.rows else None
@@ -159,11 +165,34 @@ def test_saves_the_bite_and_its_hashtags_as_the_tokens_member(saving):
     assert bite["KeyPoints"] == '["120 jobs"]' and bite["Background"] == "ocean"
     assert str(bite["TaglineX"]) == "0.123" and bite["TaglineStyle"] == "sunny"
     assert bite["SourceType"] == "Article" and bite["SourceAuthorId"] == ARTICLE_WRITER and bite["SourcePostId"] == ARTICLE
+    assert data["SourceType"] == "Article" and data["SourceSlug"] == "greenpack-opens-second-pune-plant"
     # existing tag counted again, new ones made, #words in the Summary included, all lower case
     names = {t["Name"]: t["UsageCount"] for t in db.hashtags.values()}
     assert names == {"bonc": 8, "greenpack": 1, "packaging": 1}
     assert len(db.usages) == 3 and all(u[1] == "bite" and u[2] == data["BiteId"] for u in db.usages)
     assert data["Hashtags"] == ["bonc", "greenpack", "packaging"] and data["AuthorName"] == "Yashaswi Jaiswal"
+
+
+@pytest.mark.parametrize("sent", ["NetworkArticle", "network_article", "Article", None])
+def test_a_network_article_is_saved_as_one_with_its_slug(saving, sent):
+    """Yash, 17 Dec: network articles came back as Article, and with no slug to open them by.
+    What is stored comes from the table the source is in, whatever SourceType was sent."""
+    c, db, _ = saving
+    body = {**BODY, "SourcePostId": NETWORK_ARTICLE, "SourceType": sent}
+    r = c.post("/v1/bite/draft/save", json=body, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200, r.get_json()
+    data = r.get_json()["Data"]
+    assert db.bites[0]["SourceType"] == "NetworkArticle" == data["SourceType"]
+    assert data["SourceSlug"] == "edge-ai-moves-off-the-cloud" and data["SourcePostId"] == NETWORK_ARTICLE
+    assert data["SourceAuthorId"] == NETWORK_WRITER
+
+
+def test_a_bite_from_scratch_has_no_source_slug(saving):
+    c, _, _ = saving
+    body = {k: v for k, v in BODY.items() if k not in ("SourcePostId", "SourceType")}
+    r = c.post("/v1/bite/draft/save", json=body, headers={"X-Bonc-Token": jwt()})
+    data = r.get_json()["Data"]
+    assert r.status_code == 200 and data["SourceType"] is None and data["SourceSlug"] is None
 
 
 def test_the_author_comes_from_the_token_never_the_body(saving):

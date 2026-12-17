@@ -7,7 +7,7 @@ for the existing summary endpoints.
 | | |
 |---|---|
 | **Staging base URL** | `https://boncaistageapi.boncnetwork.com/svm/bites` |
-| **Production base URL** | `https://boncaiprodapi.boncnetwork.com/svm/bites`: same paths and answers; saves to the production database. A job is only found at the address it was created on. |
+| **Production base URL** | `https://boncaiprodapi.boncnetwork.com/svm/bites`: same paths and answers; saves to the production database. A job is only found at the address it was created on. See [PRODUCTION_API.md](PRODUCTION_API.md). |
 | **Swagger UI** | `<base URL>/docs` |
 | **All endpoints** | [API_ENDPOINTS.md](API_ENDPOINTS.md) |
 
@@ -161,7 +161,7 @@ Content-Type: application/json
 | `Font` | no | `serif` \| `mono` \| `hand` \| `casual` \| `condensed` (empty = app default) | `Font must be one of: …` |
 | `Location` | no | at most 200 | `Location can be at most 200 characters.` |
 | `SourcePostId` | no | the source article's or post's id, as `BitePost` has it | `The original post or article was not found.` (404) |
-| `SourceType` | no | `Article` or `Quick BONC`; without it, articles are searched first, then posts | `SourceType must be Article or Quick BONC.` |
+| `SourceType` | no | `Article`, `NetworkArticle` or `Quick BONC`; without it, articles are searched first, then posts. Only says where to look: the type stored is the one the source really is | `SourceType must be Article or Quick BONC.` |
 
 **Answer:** `200`, `Message: "Bite posted."`. `Data` is the saved Bite, shaped like the
 backend's Bite object (counters 0, `IsMine: true`), so it can go straight to the top of the
@@ -176,13 +176,23 @@ feed:
   "Tagline": "Smart, right here", "TaglineStyle": "sunny", "TaglineX": 0.0, "TaglineY": -0.6,
   "ImageUrl": "/uploads/temp/….webp", "Background": "ocean", "Font": "serif",
   "Location": "Indore, Madhya Pradesh",
-  "SourcePostId": "71c4f934-…", "SourceType": "Article", "SourceAuthorId": "01e94826-…",
+  "SourcePostId": "71c4f934-…", "SourceType": "Article",
+  "SourceSlug": "edge-ai-moves-smart-devices-off-the-cloud", "SourceAuthorId": "01e94826-…",
   "AuthorId": "204b29b3-…", "AuthorName": "Vikas Garg",
   "CreatedAt": "2026-12-15T07:56:10.568Z",
   "Views": 0, "Likes": 0, "CommentsCount": 0, "RepostsCount": 0,
   "IsLiked": false, "IsSaved": false, "IsReposted": false, "IsMine": true
 }
 ```
+
+**The source** (since 17 Dec), for a Bite made from an article or post:
+
+| Field | Value |
+|---|---|
+| `SourceType` | Where the source really is: `Article` (`dbo.Articles`), `NetworkArticle` (`dbo.NetworkArticles`; until 17 Dec these were stored as `Article`) or `Quick BONC` (a post). `null` for a Bite written from scratch. |
+| `SourcePostId` | The source's id. |
+| `SourceSlug` | The article's or network article's `Slug`, to open "Read full post" by its address. Only in this answer: `dbo.Bites` has no slug column, so the backend's Bite APIs find it through `SourcePostId`. `null` for posts, which have no slug. |
+| `SourceAuthorId` | The source's writer, for "Originally by". |
 
 **Keep `BiteId`**: the card needs it for Delete.
 

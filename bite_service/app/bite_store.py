@@ -46,7 +46,9 @@ HASHTAG_MAX = 100
 TAGLINE_STYLES = ("sunny", "light", "dark", "brand")
 BACKGROUNDS = ("ocean", "sunset", "forest", "royal", "teal", "night")
 FONTS = ("serif", "mono", "hand", "casual", "condensed")
-# What a SourceType may be called -> how it is stored, and where its writer is found.
+# What a SourceType may be called -> where the source is looked for: "Article" = dbo.Articles, then
+# dbo.NetworkArticles; "Quick BONC" = dbo.Posts, then dbo.GroupPosts. What is STORED comes from the
+# table the source was found in: Article, NetworkArticle (since 17 Dec; was Article) or Quick BONC.
 SOURCE_TYPES = {"article": "Article", "networkarticle": "Article", "network_article": "Article",
                 "quick bonc": "Quick BONC", "quickbonc": "Quick BONC", "post": "Quick BONC",
                 "group_post": "Quick BONC", "grouppost": "Quick BONC"}
@@ -193,16 +195,16 @@ def parse(body: dict) -> BiteRow:
 _SAVE_SQL = """
 SET NOCOUNT ON; SET XACT_ABORT ON;
 DECLARE @bite uniqueidentifier = %s, @author uniqueidentifier = %s, @src uniqueidentifier = %s, @kind nvarchar(20) = %s;
-DECLARE @srcType nvarchar(20) = NULL, @srcAuthor uniqueidentifier = NULL;
+DECLARE @srcType nvarchar(20) = NULL, @srcAuthor uniqueidentifier = NULL, @srcSlug nvarchar(400) = NULL;
 IF NOT EXISTS (SELECT 1 FROM dbo.BoncUser WHERE UserRowId = @author AND ISNULL(IsActive, 1) = 1 AND ISNULL(IsDeleted, 0) = 0)
     THROW 50001, 'member_not_active', 1;
 IF @src IS NOT NULL
 BEGIN
     IF @kind IS NULL OR @kind = N'Article'
     BEGIN
-        SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Article' FROM dbo.Articles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+        SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Article', @srcSlug = Slug FROM dbo.Articles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
         IF @srcType IS NULL
-            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Article' FROM dbo.NetworkArticles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'NetworkArticle', @srcSlug = Slug FROM dbo.NetworkArticles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
     END
     IF @srcType IS NULL AND (@kind IS NULL OR @kind = N'Quick BONC')
     BEGIN
@@ -222,7 +224,7 @@ OUTPUT INSERTED.CreatedAt INTO @created
 VALUES (@bite, @author, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, @src, @srcType, @srcAuthor);
 {tags_write}
 {finish};
-SELECT CreatedAt, @srcType, @srcAuthor FROM @created;
+SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug FROM @created;
 """
 # A tag already in dbo.Hashtags (the oldest row of that name, as there is no unique index) is
 # counted once more; a new one is added with 1. Range locks keep two saves from adding it twice.
@@ -374,7 +376,7 @@ class BiteStore:
         params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
                   key_points, row.image_url, row.background, row.font, row.location)
-        created, source_type, source_author = self._run(
+        created, source_type, source_author, source_slug = self._run(
             sql, params, before=lambda cur: self._check_widths(cur, row, key_points))
         log.info("bite %s %s for member %s (%d hashtags)", bite_id, "checked (dry run)" if dry_run else "saved",
                  author_id, len(row.hashtags))
@@ -385,7 +387,8 @@ class BiteStore:
             "TaglineY": float(row.tagline_y) if row.tagline_y is not None else None,
             "KeyPoints": row.key_points, "ImageUrl": row.image_url, "Background": row.background, "Font": row.font,
             "Location": row.location, "Hashtags": sorted(row.hashtags), "SourcePostId": row.source_post_id,
-            "SourceType": source_type, "SourceAuthorId": str(source_author).lower() if source_author else None,
+            "SourceType": source_type, "SourceSlug": source_slug,
+            "SourceAuthorId": str(source_author).lower() if source_author else None,
             "AuthorId": author_id,
             "CreatedAt": created.isoformat() + "Z" if hasattr(created, "isoformat") else str(created),
             "Views": 0, "Likes": 0, "CommentsCount": 0, "RepostsCount": 0,
