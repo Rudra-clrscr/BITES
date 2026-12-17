@@ -425,6 +425,8 @@ paths:
         card's look: the same body as the backend's `POST /api/bites`, with its rules and error
         messages. `#words` in `Summary` are added to the hashtags. With a `SourcePostId`, the
         source's writer is looked up (articles first, then posts) and saved as `SourceAuthorId`.
+        `SourceType` is stored as the source really is: `Article`, `NetworkArticle` or `Quick BONC`.
+        The answer also has `SourceSlug`: the article's or network article's `Slug` (null for posts).
 
         **Not done here:** @mentions and their notifications (`Mentions`, `MentionUserIds` are
         ignored). Off (`503 db_not_configured`) until `BITE_DB_*` and `BONC_BACKEND_URL` are set.
@@ -456,7 +458,7 @@ paths:
                 Location: {type: string, maxLength: 200}
                 Hashtags: {type: array, maxItems: 30, items: {type: string, maxLength: 100}}
                 SourcePostId: {type: string, format: uuid}
-                SourceType: {type: string, enum: [Article, Quick BONC]}
+                SourceType: {type: string, enum: [Article, NetworkArticle, Quick BONC]}
             example:
               Title: GreenPack opens second Pune plant
               Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people. #Packaging
@@ -468,7 +470,7 @@ paths:
               SourceType: Article
       responses:
         "200":
-          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceAuthorId`, `CreatedAt`, counters 0, `IsMine: true`)."
+          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `CreatedAt`, counters 0, `IsMine: true`)."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Envelope"}
