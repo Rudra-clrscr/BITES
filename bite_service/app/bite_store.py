@@ -249,6 +249,23 @@ UPDATE dbo.Bites SET IsDeleted = 1, DeletedAt = SYSUTCDATETIME() WHERE BiteId = 
 IF @@ROWCOUNT = 0 THROW 50003, 'bite_not_found', 1;
 SELECT 1;
 """
+# Which posts already have a Bite (POST /v1/bite/lookup): per source, its newest live Bite and how
+# many live Bites it has. Deleted Bites and Bites of members who are not active are left out, so
+# the site never offers a Bite the backend would hide. {ids} is one %s per source id.
+_LOOKUP_SQL = """
+SET NOCOUNT ON;
+SELECT x.SourcePostId, x.BiteId, x.SourceType, x.Title, x.Summary, x.CreatedAt, x.Live
+FROM (SELECT b.SourcePostId, b.BiteId, b.SourceType, b.Title, b.Summary, b.CreatedAt,
+             ROW_NUMBER() OVER (PARTITION BY b.SourcePostId ORDER BY b.CreatedAt DESC) AS Rn,
+             COUNT(*) OVER (PARTITION BY b.SourcePostId) AS Live
+      FROM dbo.Bites b
+      JOIN dbo.BoncUser u ON u.UserRowId = b.AuthorId
+      WHERE b.SourcePostId IN ({ids}) AND b.IsDeleted = 0
+        AND ISNULL(u.IsActive, 1) = 1 AND ISNULL(u.IsDeleted, 0) = 0) x
+WHERE x.Rn = 1;
+"""
+LOOKUP_MAX = 50   # source ids per lookup: one page of the feed
+
 # The batches' own refusals (THROW 5000x) -> (HTTP status, the backend's message, field).
 _REFUSALS = {
     "member_not_active": (403, "This member cannot post Bites (not found or not active).", None),
@@ -327,8 +344,9 @@ class BiteStore:
                 self._drop()
             log.warning("bite store: could not connect at start (%s); will retry on the first save", type(e).__name__)
 
-    def _run(self, sql: str, params: tuple, before=None) -> tuple:
-        """Run one batch on the kept connection and return its one result row. The batch's own
+    def _run(self, sql: str, params: tuple, before=None, all_rows: bool = False):
+        """Run one batch on the kept connection and return its one result row (every row, with
+        `all_rows`). The batch's own
         refusals (THROW 5000x) become SaveRefused. A kept connection the server has since closed
         is replaced and the batch sent once more: each batch is all-or-nothing, so a failed
         attempt has changed nothing."""
@@ -340,7 +358,7 @@ class BiteStore:
                     if before:
                         before(cur)
                     cur.execute(sql, params)
-                    result = cur.fetchone()
+                    result = cur.fetchall() if all_rows else cur.fetchone()
                     self._used = self._clock()
                     return result
                 except SaveRefused:
@@ -355,6 +373,23 @@ class BiteStore:
                     if fresh or attempt == 2:
                         raise
                     log.info("bite store: the kept connection failed (%s); reconnecting", type(e).__name__)
+
+    def lookup(self, source_ids: list[str]) -> list[dict]:
+        """For each source post or article id that has a live Bite: its newest one. Ids without
+        one are left out. `source_ids` are lower-case GUID strings, at most LOOKUP_MAX."""
+        if not source_ids:
+            return []
+        rows = self._run(_LOOKUP_SQL.format(ids=", ".join(["%s"] * len(source_ids))),
+                         tuple(source_ids), all_rows=True) or []
+        found = []
+        for source, bite, kind, title, summary, created, live in rows:
+            found.append({
+                "SourcePostId": str(source).lower(), "BiteId": str(bite).lower(), "SourceType": kind,
+                "Title": title, "Summary": summary,
+                "CreatedAt": created.isoformat() + "Z" if hasattr(created, "isoformat") else str(created),
+                "BitesCount": int(live),
+            })
+        return found
 
     def delete(self, member_id: str, bite_id: str, *, admin: bool = False) -> None:
         """Delete a Bite the way the backend does: it is hidden (IsDeleted = 1, DeletedAt = now),

@@ -266,6 +266,34 @@ Building the save body from what is on screen:
 | **Delete** (menu on the member's own card, `IsMine: true`) | `DELETE /v1/bite/draft/save/{BiteId}` |
 | Like, save, view, repost, comments, send | the backend's existing `/api/bites/...` endpoints: unchanged |
 
+### Feed card: "View BONC Bite" or "Make a Bite"
+
+One call per page of the feed tells which posts already have a Bite:
+
+```http
+POST /v1/bite/lookup
+Content-Type: application/json
+
+{ "SourcePostIds": ["<id of post 1>", "<id of post 2>", "…up to 50"] }
+```
+
+```json
+{ "Success": true, "Message": "1 of 2 have a Bite.",
+  "Data": { "Bites": [ { "SourcePostId": "71c4f934-…", "BiteId": "413b2155-…",
+                         "SourceType": "NetworkArticle", "Title": "…", "ReadTimeSec": 25,
+                         "BitesCount": 3, "CreatedAt": "2026-12-16T13:05:36Z" } ] } }
+```
+
+For each card on the page:
+- **its id is in `Data.Bites`** → show **"⚡ View BONC Bite · {ReadTimeSec}s read"**; on tap, open
+  `BiteId` with the backend's `GET /api/bites/{BiteId}`;
+- **its id is not in the list** → show **"⚡ Make a Bite"**.
+
+Only ids with a Bite come back. Each has its newest live Bite (`BitesCount`: how many it has);
+deleted Bites and Bites of members no longer active are left out. No member token needed. For
+one card: `GET /v1/bite/lookup?sourcePostIds=<id>`. After a Bite is posted, show "View" on that
+card straight away with the `BiteId` the save returned; no new lookup is needed.
+
 **Editing a posted Bite:** BONC has no edit. To change one, post the new version
 (`/v1/bite/draft/save`), then delete the old one (`DELETE /v1/bite/draft/save/{oldBiteId}`).
 

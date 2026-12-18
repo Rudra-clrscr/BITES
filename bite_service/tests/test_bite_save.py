@@ -67,6 +67,17 @@ class FakeCursor:
         if "INFORMATION_SCHEMA" in sql:
             self.rows = list(db.widths.items())
             return
+        if "ROW_NUMBER()" in sql:                          # app/bite_store._LOOKUP_SQL
+            assert "b.IsDeleted = 0" in sql and "dbo.BoncUser" in sql
+            newest = {}
+            for i, b in enumerate(db.bites):
+                active, deleted = db.members.get(b["AuthorId"], (False, True))
+                if b["SourcePostId"] in params and not b.get("IsDeleted") and active and not deleted:
+                    count = newest.get(b["SourcePostId"], (None, 0))[1] + 1
+                    newest[b["SourcePostId"]] = (dict(b, CreatedAt=datetime.datetime(2026, 12, 18, 9, 0, i)), count)
+            self.rows = [(src, b["BiteId"], b["SourceType"], b["Title"], b["Summary"], b["CreatedAt"], n)
+                         for src, (b, n) in newest.items()]
+            return
         if "SET IsDeleted = 1" in sql:                     # app/bite_store._DELETE_SQL
             bite_id, member, admin = params
             bite = next((b for b in db.bites if b["BiteId"] == bite_id and not b.get("IsDeleted")), None)
@@ -358,3 +369,60 @@ def test_delete_needs_a_sign_in_and_a_real_id(saving):
     r = c.delete(f"/v1/bite/draft/save/{uuid.uuid4()}", headers={"X-Bonc-Token": jwt()})
     assert r.status_code == 404 and r.get_json()["Data"]["code"] == "bite_not_found"
     assert not db.bites[0].get("IsDeleted")
+
+
+# ------------------------------------------------------------------ POST/GET /v1/bite/lookup
+def _save(c, source, title="A Bite"):
+    r = c.post("/v1/bite/draft/save", json={**BODY, "Title": title, "SourcePostId": source},
+               headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200, r.get_json()
+    return r.get_json()["Data"]["BiteId"]
+
+
+def test_lookup_gives_each_posts_newest_bite_and_read_time(saving):
+    """For "View BONC Bite · 25s read" instead of "Make a Bite" on a feed card."""
+    c, _, _ = saving
+    _save(c, ARTICLE, "First")
+    newest = _save(c, ARTICLE, "Second")
+    network = _save(c, NETWORK_ARTICLE)
+    nothing = str(uuid.uuid4())
+    r = c.post("/v1/bite/lookup", json={"SourcePostIds": [ARTICLE.upper(), NETWORK_ARTICLE, nothing, ARTICLE]})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["Message"] == "2 of 3 have a Bite."
+    found = {b["SourcePostId"]: b for b in r.get_json()["Data"]["Bites"]}
+    assert set(found) == {ARTICLE, NETWORK_ARTICLE}
+    assert found[ARTICLE]["BiteId"] == newest and found[ARTICLE]["BitesCount"] == 2
+    assert found[ARTICLE]["Title"] == "Second" and found[ARTICLE]["SourceType"] == "Article"
+    assert found[NETWORK_ARTICLE]["BiteId"] == network and found[NETWORK_ARTICLE]["SourceType"] == "NetworkArticle"
+    assert found[ARTICLE]["ReadTimeSec"] >= 5 and found[ARTICLE]["ReadTimeSec"] % 5 == 0
+    assert "Summary" not in found[ARTICLE]
+
+
+def test_lookup_by_get_for_one_card(saving):
+    c, _, _ = saving
+    bite = _save(c, NETWORK_ARTICLE)
+    r = c.get(f"/v1/bite/lookup?sourcePostIds={NETWORK_ARTICLE.upper()}")
+    assert r.status_code == 200 and [b["BiteId"] for b in r.get_json()["Data"]["Bites"]] == [bite]
+
+
+def test_lookup_leaves_out_deleted_bites_and_inactive_authors(saving):
+    c, db, _ = saving
+    bite = _save(c, ARTICLE)
+    assert c.delete(f"/v1/bite/draft/save/{bite}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+    assert c.post("/v1/bite/lookup", json={"SourcePostIds": [ARTICLE]}).get_json()["Data"]["Bites"] == []
+    _save(c, NETWORK_ARTICLE)
+    db.members[AUTHOR] = (False, False)
+    assert c.post("/v1/bite/lookup", json={"SourcePostIds": [NETWORK_ARTICLE]}).get_json()["Data"]["Bites"] == []
+
+
+@pytest.mark.parametrize("body, expected", [
+    ({"SourcePostIds": []}, "send at least one id"),
+    ({"SourcePostIds": "abc"}, "must be a list"),
+    ({"SourcePostIds": ["not-a-guid"]}, "not a post or article id"),
+    ({"SourcePostIds": [str(uuid.uuid4()) for _ in range(51)]}, "at most 50 ids"),
+])
+def test_lookup_refuses_bad_ids(saving, body, expected):
+    c, _, _ = saving
+    r = c.post("/v1/bite/lookup", json=body)
+    assert r.status_code == 400 and expected in r.get_json()["Message"]
+    assert r.get_json()["Data"]["code"] == "invalid_field"
