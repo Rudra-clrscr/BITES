@@ -59,7 +59,6 @@ differ between the two databases. A staging token sent to production gives
 | `GET /v1/bite/draft/{id}/stream`, `GET` / `DELETE /v1/bite/draft/{id}` | Stream, snapshot and cancel, as above. | |
 | `POST /v1/bite/draft/save` | Saves the author's final Bite to the **production** database (`dbo.Bites` and its hashtags) as the member whose token comes in `X-Bonc-Token`. Same body, rules and messages as the backend's `POST /api/bites`. | When the author presses **Post**. |
 | `DELETE /v1/bite/draft/save/{biteId}` | Deletes a saved Bite the backend's way: it is hidden (`IsDeleted = 1`), not removed. Only the author or an Admin/SuperAdmin. | When the author deletes their Bite. |
-| `POST /v1/bite/lookup` | Which of up to 50 posts or articles already have a Bite: `BiteId`, `ReadTimeSec` and more for each that does; the others are left out. | Once per feed page: "⚡ View BONC Bite · {N}s read" for the ids that come back, "Make a Bite" for the rest. Simpler since 18 Dec: the post's or article's own `BiteId` column says the same with no call. |
 
 ### Translating
 

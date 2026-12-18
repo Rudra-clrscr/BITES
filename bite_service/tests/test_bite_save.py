@@ -24,6 +24,14 @@ def jwt(user=AUTHOR):
     return f"{part({'alg': 'HS256'})}.{part({'UserRowId': user})}.sig"
 
 
+def _is_guid(text):
+    try:
+        uuid.UUID(text)
+        return True
+    except ValueError:
+        return False
+
+
 # ------------------------------------------------------------------ a stand-in for SQL Server
 class FakeDb:
     """Just enough of the tables, answering the statements app/bite_store.py sends."""
@@ -39,6 +47,8 @@ class FakeDb:
         self.fail_on = None
         self.link_column = False   # the sources' BiteId column (db/bite_source_link.sql) and its grant
         self.links = {}            # source id -> BiteId in that column
+        self.flag_columns = True   # an article's old IsBite / Bites, which the backend's feed sends
+        self.flags = {}            # article id -> (IsBite, Bites)
 
     def connect(self):
         return FakeConn(self)
@@ -69,17 +79,6 @@ class FakeCursor:
         if "INFORMATION_SCHEMA" in sql:
             self.rows = list(db.widths.items())
             return
-        if "ROW_NUMBER()" in sql:                          # app/bite_store._LOOKUP_SQL
-            assert "b.IsDeleted = 0" in sql and "dbo.BoncUser" in sql
-            newest = {}
-            for i, b in enumerate(db.bites):
-                active, deleted = db.members.get(b["AuthorId"], (False, True))
-                if b["SourcePostId"] in params and not b.get("IsDeleted") and active and not deleted:
-                    count = newest.get(b["SourcePostId"], (None, 0))[1] + 1
-                    newest[b["SourcePostId"]] = (dict(b, CreatedAt=datetime.datetime(2026, 12, 18, 9, 0, i)), count)
-            self.rows = [(src, b["BiteId"], b["SourceType"], b["Title"], b["Summary"], b["CreatedAt"], n)
-                         for src, (b, n) in newest.items()]
-            return
         if "SET IsDeleted = 1" in sql:                     # app/bite_store._DELETE_SQL
             bite_id, member, admin = params
             bite = next((b for b in db.bites if b["BiteId"] == bite_id and not b.get("IsDeleted")), None)
@@ -94,6 +93,8 @@ class FakeCursor:
                 live = [b["BiteId"] for b in db.bites if b["SourcePostId"] == src and not b.get("IsDeleted")
                         and db.members.get(b["AuthorId"], (False, True)) == (True, False)]
                 db.links[src] = live[-1] if live else None
+                if db.flag_columns and db.flags.get(src, (0, None))[1] == bite_id.lower():
+                    db.flags[src] = (1, db.links[src].lower()) if db.links[src] else (0, None)
             self.rows = [(1,)]
             return
         assert "DECLARE @bite" in sql and "XACT_ABORT ON" in sql
@@ -118,12 +119,17 @@ class FakeCursor:
             if src_type is None:
                 raise RuntimeError("(50002, b'source_not_found')")
         assert "QUOTENAME(@srcTable) + N' SET BiteId = @b WHERE Id = @s;'" in sql and "HAS_PERMS_BY_NAME" in sql
+        assert "TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL" in sql and "N'IsBite'" in sql
+        assert "ELSE IsBite" not in sql   # the login may not read IsBite (only write it)
         linked = bool(src_type) and db.link_column
         if "ROLLBACK TRANSACTION" in sql:
             db.dry_runs += 1
         else:
             if linked:
                 db.links[src] = bite
+                old = db.flags.get(src, (0, None))[1]
+                if db.flag_columns and src_type in ("Article", "NetworkArticle") and (old is None or _is_guid(old)):
+                    db.flags[src] = (1, bite.lower())
             db.bites.append({"BiteId": bite, "AuthorId": author, **values, "SourcePostId": src,
                              "SourceType": src_type, "SourceAuthorId": src_author, "SourceSlug": src_slug})
             for tag in tags:
@@ -413,6 +419,43 @@ def test_deleting_moves_the_source_to_its_next_bite_then_clears_it(saving):
     assert db.links[ARTICLE] is None                          # none left: back to "Make a Bite"
 
 
+def test_the_feeds_isbite_and_bites_follow_the_newest_bite(saving):
+    """The backend's feed sends each article's IsBite / Bites: the site reads "View BONC Bite"
+    and the BiteId from them, with no backend change."""
+    c, db, _ = saving
+    db.link_column = True
+    first = c.post("/v1/bite/draft/save", json={**BODY, "SourcePostId": ARTICLE.upper()},
+                   headers={"X-Bonc-Token": jwt()}).get_json()["Data"]["BiteId"]
+    assert db.flags[ARTICLE] == (1, first.lower())
+    second = _saved(c)
+    assert db.flags[ARTICLE] == (1, second)
+    network = c.post("/v1/bite/draft/save", json={**BODY, "SourcePostId": NETWORK_ARTICLE},
+                     headers={"X-Bonc-Token": jwt()}).get_json()["Data"]["BiteId"]
+    assert db.flags[NETWORK_ARTICLE] == (1, network)
+    assert c.delete(f"/v1/bite/draft/save/{second}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+    assert db.flags[ARTICLE] == (1, first.lower())          # back to the older Bite
+    assert c.delete(f"/v1/bite/draft/save/{first}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+    assert db.flags[ARTICLE] == (0, None)                   # none left: "Make a Bite"
+
+
+def test_an_old_generated_bite_in_bites_is_left_alone(saving):
+    """The old feature kept its generated Bite in Bites as JSON: never overwritten or cleared."""
+    c, db, _ = saving
+    db.link_column = True
+    old = (1, '{"Headline": "Why mid-size IT firms in India are moving"}')
+    db.flags[ARTICLE] = old
+    bite = _saved(c)
+    assert db.links[ARTICLE] == bite and db.flags[ARTICLE] == old
+    assert c.delete(f"/v1/bite/draft/save/{bite}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+    assert db.links[ARTICLE] is None and db.flags[ARTICLE] == old
+
+
+def test_the_lookup_endpoint_is_gone(saving):
+    """Removed on 18 Dec: the site reads IsBite / Bites from the feed instead."""
+    c, _, _ = saving
+    assert c.post("/v1/bite/lookup", json={"SourcePostIds": [ARTICLE]}).status_code == 404
+
+
 def test_saving_works_the_same_before_the_column_exists(saving):
     """The service may be deployed before db/bite_source_link.sql is run."""
     c, db, _ = saving
@@ -430,63 +473,6 @@ def test_no_source_and_dry_runs_link_nothing(saving):
     assert r.status_code == 200 and r.get_json()["Data"]["SourceLinked"] is False
     store = BiteStore(DbSettings(server="db", database="x", user="u"), connect=db.connect)
     assert store.save(AUTHOR, parse(BODY), dry_run=True)["SourceLinked"] is True and db.links == {}
-
-
-# ------------------------------------------------------------------ POST/GET /v1/bite/lookup
-def _save(c, source, title="A Bite"):
-    r = c.post("/v1/bite/draft/save", json={**BODY, "Title": title, "SourcePostId": source},
-               headers={"X-Bonc-Token": jwt()})
-    assert r.status_code == 200, r.get_json()
-    return r.get_json()["Data"]["BiteId"]
-
-
-def test_lookup_gives_each_posts_newest_bite_and_read_time(saving):
-    """For "View BONC Bite · 25s read" instead of "Make a Bite" on a feed card."""
-    c, _, _ = saving
-    _save(c, ARTICLE, "First")
-    newest = _save(c, ARTICLE, "Second")
-    network = _save(c, NETWORK_ARTICLE)
-    nothing = str(uuid.uuid4())
-    r = c.post("/v1/bite/lookup", json={"SourcePostIds": [ARTICLE.upper(), NETWORK_ARTICLE, nothing, ARTICLE]})
-    assert r.status_code == 200, r.get_json()
-    assert r.get_json()["Message"] == "2 of 3 have a Bite."
-    found = {b["SourcePostId"]: b for b in r.get_json()["Data"]["Bites"]}
-    assert set(found) == {ARTICLE, NETWORK_ARTICLE}
-    assert found[ARTICLE]["BiteId"] == newest and found[ARTICLE]["BitesCount"] == 2
-    assert found[ARTICLE]["Title"] == "Second" and found[ARTICLE]["SourceType"] == "Article"
-    assert found[NETWORK_ARTICLE]["BiteId"] == network and found[NETWORK_ARTICLE]["SourceType"] == "NetworkArticle"
-    assert found[ARTICLE]["ReadTimeSec"] >= 5 and found[ARTICLE]["ReadTimeSec"] % 5 == 0
-    assert "Summary" not in found[ARTICLE]
-
-
-def test_lookup_by_get_for_one_card(saving):
-    c, _, _ = saving
-    bite = _save(c, NETWORK_ARTICLE)
-    r = c.get(f"/v1/bite/lookup?sourcePostIds={NETWORK_ARTICLE.upper()}")
-    assert r.status_code == 200 and [b["BiteId"] for b in r.get_json()["Data"]["Bites"]] == [bite]
-
-
-def test_lookup_leaves_out_deleted_bites_and_inactive_authors(saving):
-    c, db, _ = saving
-    bite = _save(c, ARTICLE)
-    assert c.delete(f"/v1/bite/draft/save/{bite}", headers={"X-Bonc-Token": jwt()}).status_code == 200
-    assert c.post("/v1/bite/lookup", json={"SourcePostIds": [ARTICLE]}).get_json()["Data"]["Bites"] == []
-    _save(c, NETWORK_ARTICLE)
-    db.members[AUTHOR] = (False, False)
-    assert c.post("/v1/bite/lookup", json={"SourcePostIds": [NETWORK_ARTICLE]}).get_json()["Data"]["Bites"] == []
-
-
-@pytest.mark.parametrize("body, expected", [
-    ({"SourcePostIds": []}, "send at least one id"),
-    ({"SourcePostIds": "abc"}, "must be a list"),
-    ({"SourcePostIds": ["not-a-guid"]}, "not a post or article id"),
-    ({"SourcePostIds": [str(uuid.uuid4()) for _ in range(51)]}, "at most 50 ids"),
-])
-def test_lookup_refuses_bad_ids(saving, body, expected):
-    c, _, _ = saving
-    r = c.post("/v1/bite/lookup", json=body)
-    assert r.status_code == 400 and expected in r.get_json()["Message"]
-    assert r.get_json()["Data"]["code"] == "invalid_field"
 
 
 # ------------------------------------------------------------------ the BiteId reserved at creation

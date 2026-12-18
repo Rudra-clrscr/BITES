@@ -25,8 +25,6 @@
                                          sign-in token comes with it (app/member_auth.py)
     DELETE /v1/bite/draft/save/<biteId>  delete it the backend's way (hidden, IsDeleted = 1):
                                          only its author, or an admin
-    POST   /v1/bite/lookup               which posts/articles already have a Bite: BiteId and read
-    GET    /v1/bite/lookup?sourcePostIds= time for each, so the site shows "View BONC Bite"
     GET    /demo/staging                 whether saving is set up, for the /bonc demo (DEMO_PAGE=1)
 
 Every JSON response is the company `ApiResponse<T>` envelope - `Success`, `Message`, `Data` -
@@ -50,7 +48,7 @@ from flask import (Blueprint, Response, current_app, jsonify, redirect, request,
                    stream_with_context)
 
 from app.bite_post import bite_post
-from app.bite_store import LOOKUP_MAX, SaveRefused, parse as parse_bite
+from app.bite_store import SaveRefused, parse as parse_bite
 from app.member_auth import AuthUnavailable, InvalidToken
 from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
 from app.hashtags import HASHTAG_MAX_CHARS, MAX_HASHTAGS
@@ -317,54 +315,6 @@ def delete_saved(bite_id: str):
         log.exception("bite delete: database write failed")
         return _error(503, "db_unavailable", f"the Bite could not be deleted ({type(e).__name__})")
     return jsonify(_envelope({"BiteId": bite_id}, "Bite deleted.")), 200
-
-
-@bp.post("/v1/bite/lookup")
-@bp.get("/v1/bite/lookup")
-def lookup_bites():
-    """Which posts or articles already have a Bite, so the site can show "View BONC Bite · 25s
-    read" instead of "Make a Bite". Up to LOOKUP_MAX ids per call (a feed page): POST
-    {"SourcePostIds": [...]} or GET ?sourcePostIds=id1,id2. The answer lists only the ids that
-    have a live Bite, each with its newest one. Open: no member token (whether a post has a
-    Bite is public, like the feed)."""
-    svc = _svc()
-    if not svc.settings.db.configured or svc.store is None:
-        return _error(503, "db_not_configured", "Lookup is off: BITE_DB_SERVER, BITE_DB_NAME and BITE_DB_USER "
-                      "are not set")
-    if request.method == "POST":
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return _error(400, "invalid_json", "the request body must be a JSON object")
-        raw = body.get("SourcePostIds")
-        if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
-            return _error(400, "invalid_field", "SourcePostIds must be a list of post or article ids",
-                          field="SourcePostIds")
-    else:
-        raw = [v for v in (request.args.get("sourcePostIds") or request.args.get("sourcePostId") or "").split(",")
-               if v.strip()]
-    ids: list[str] = []
-    for value in raw:
-        try:
-            sid = str(uuid.UUID(value.strip()))
-        except ValueError:
-            return _error(400, "invalid_field", f"not a post or article id: {value[:60]!r}", field="SourcePostIds")
-        if sid not in ids:
-            ids.append(sid)
-    if not ids:
-        return _error(400, "invalid_field", "send at least one id in SourcePostIds", field="SourcePostIds")
-    if len(ids) > LOOKUP_MAX:
-        return _error(400, "invalid_field", f"at most {LOOKUP_MAX} ids per lookup", field="SourcePostIds")
-    try:
-        found = svc.store.lookup(ids)
-    except Exception as e:  # noqa: BLE001
-        log.exception("bite lookup: database read failed")
-        return _error(503, "db_unavailable", f"the lookup could not read the database ({type(e).__name__})")
-    rt = svc.settings.read_time
-    for item in found:
-        item["ReadTimeSec"] = read_time_sec((item.pop("Summary") or "").strip(),
-                                            words_per_minute=rt.words_per_minute, step_sec=rt.step_sec,
-                                            minimum_sec=rt.minimum_sec)
-    return jsonify(_envelope({"Bites": found}, f"{len(found)} of {len(ids)} have a Bite.")), 200
 
 
 def _queue(item, what: str, create: bool = False):
