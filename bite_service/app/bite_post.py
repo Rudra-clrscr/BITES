@@ -12,6 +12,7 @@ rules (Bites-Glance-API.md, section 6):
     Hashtags       with or without "#", at most 30
     SourcePostId   the BONC post's or article's GUID, when the Bite is made from one
     SourceType     Article | Quick BONC (also accepted: post, QuickBonc, NetworkArticle)
+    BiteId         the id reserved when the job was created; the Bite is saved under it
 """
 from __future__ import annotations
 
@@ -63,6 +64,7 @@ def bite_post(snapshot: dict) -> dict | None:
         return None
     source_post_id = _guid(snapshot.get("ContentId"))
     return {
+        "BiteId": snapshot.get("BiteId"),
         "Title": _clip_title(result.get("Headline") or ""),
         "Summary": result.get("Summary") or "",
         "KeyPoints": [],

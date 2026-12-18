@@ -120,6 +120,7 @@ class BiteRow:
     hashtags: list[str] = field(default_factory=list)
     source_post_id: str | None = None
     source_type: str | None = None   # Article | Quick BONC | None: look in articles, then posts
+    bite_id: str | None = None       # reserved by the create call (BitePost.BiteId); None: a new one
 
 
 def parse(body: dict) -> BiteRow:
@@ -174,6 +175,7 @@ def parse(body: dict) -> BiteRow:
     if len(tags) > HASHTAGS_MAX:
         raise SaveRefused(400, f"At most {HASHTAGS_MAX} hashtags.", "Hashtags")
 
+    bite_id = _guid(body.get("BiteId"), "BiteId")
     source_id = _guid(body.get("SourcePostId"), "SourcePostId")
     source_type = None
     raw_type = _text(body, "SourceType")
@@ -186,7 +188,7 @@ def parse(body: dict) -> BiteRow:
                    tagline_x=x if tagline else None, tagline_y=y if tagline else None,
                    key_points=points, image_url=image, background=_choice(body, "Background", BACKGROUNDS),
                    font=_choice(body, "Font", FONTS), location=location, hashtags=tags,
-                   source_post_id=source_id, source_type=source_type)
+                   source_post_id=source_id, source_type=source_type, bite_id=bite_id)
 
 
 # One batch, one trip to the database: the checks, then the Bite and its hashtags in one
@@ -198,6 +200,7 @@ DECLARE @bite uniqueidentifier = %s, @author uniqueidentifier = %s, @src uniquei
 DECLARE @srcType nvarchar(20) = NULL, @srcAuthor uniqueidentifier = NULL, @srcSlug nvarchar(400) = NULL;
 IF NOT EXISTS (SELECT 1 FROM dbo.BoncUser WHERE UserRowId = @author AND ISNULL(IsActive, 1) = 1 AND ISNULL(IsDeleted, 0) = 0)
     THROW 50001, 'member_not_active', 1;
+IF EXISTS (SELECT 1 FROM dbo.Bites WHERE BiteId = @bite) THROW 50005, 'bite_already_saved', 1;
 IF @src IS NOT NULL
 BEGIN
     IF @kind IS NULL OR @kind = N'Article'
@@ -272,7 +275,11 @@ _REFUSALS = {
     "source_not_found": (404, "The original post or article was not found.", "SourcePostId"),
     "bite_not_found": (404, "Bite not found.", None),
     "not_the_author": (403, "Only the author can delete this Bite.", None),
+    "bite_already_saved": (409, "This Bite has already been posted.", "BiteId"),
+    # Two saves of one BiteId at the same moment: both pass the check, the key refuses the second.
+    "PK_Bites": (409, "This Bite has already been posted.", "BiteId"),
 }
+_REFUSAL_CODES = {"PK_Bites": "bite_already_saved"}
 IDLE_RECONNECT_SEC = 300   # a connection unused this long is opened again rather than trusted
 
 
@@ -368,7 +375,8 @@ class BiteStore:
                     if refusal:
                         self._used = self._clock()
                         status, message, field_name = _REFUSALS[refusal]
-                        raise SaveRefused(status, message, field_name, code=refusal) from None
+                        raise SaveRefused(status, message, field_name,
+                                          code=_REFUSAL_CODES.get(refusal, refusal)) from None
                     self._drop()
                     if fresh or attempt == 2:
                         raise
@@ -402,7 +410,7 @@ class BiteStore:
         """Insert the Bite and its hashtags in one transaction. Returns the saved Bite, shaped
         like the backend's Bite object. Raises SaveRefused, or the driver's error.
         `dry_run`: do all of it, then roll it back - nothing is kept (for checking a database)."""
-        bite_id = str(uuid.uuid4())
+        bite_id = row.bite_id or str(uuid.uuid4())
         key_points = json.dumps(row.key_points, ensure_ascii=False) if row.key_points else None
         tags_insert = ("INSERT INTO @tags (Name) VALUES " + ", ".join(["(%s)"] * len(row.hashtags)) + ";"
                        if row.hashtags else "")

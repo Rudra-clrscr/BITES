@@ -112,7 +112,7 @@ The backend only reads them (feed, Bite detail).
 **Bite while publishing an article:**
 
 ```
-POST /v1/bite/summary  {"Body": "...", "Title": "...", "ContentId": "<article id>"}  → 202, JobId
+POST /v1/bite/summary  {"Body": "...", "Title": "...", "ContentId": "<article id>"}  → 202, JobId, BiteId
 GET  /v1/bite/summary/{JobId}/stream   → headline / summary text … done (Result)
 POST /v1/bite/draft/save   X-Bonc-Token: <token>   body built from Result (BITE_DRAFT_AND_SAVE.md §5)
 ```
@@ -120,10 +120,14 @@ POST /v1/bite/draft/save   X-Bonc-Token: <token>   body built from Result (BITE_
 **Create Bite:**
 
 ```
-POST /v1/bite/draft    {"Body": "...", "ContentId": "<post id>", "SourceType": "post"}  → 202, JobId
+POST /v1/bite/draft    {"Body": "...", "ContentId": "<post id>", "SourceType": "post"}  → 202, JobId, BiteId
 GET  /v1/bite/draft/{JobId}/stream     → … done (Result + BitePost)
 POST /v1/bite/draft/save   X-Bonc-Token: <token>   body: BitePost + edits + card look  → saved Bite, BiteId
 ```
+
+Every create answer has **`BiteId`** from the start: the save writes the Bite under it (send it
+back as `BiteId`; `BitePost` has it), so `GET /api/bites/{BiteId}` finds the Bite once it is
+posted. A second save of the same `BiteId` is refused (`409 bite_already_saved`).
 
 Field-by-field request and answer tables are in [API_ENDPOINTS.md](API_ENDPOINTS.md) and
 [BITE_DRAFT_AND_SAVE.md](BITE_DRAFT_AND_SAVE.md).
@@ -139,6 +143,7 @@ Field-by-field request and answer tables are in [API_ENDPOINTS.md](API_ENDPOINTS
 | 403 | | Deleting someone else's Bite. | Show "Only the author can delete this Bite." |
 | 404 | `job_not_found` | The job expired (15 minutes after it finished), the service restarted, or the `JobId` came from staging. | Treat as failed; start again. |
 | 404 | `bite_not_found` | No such Bite to delete. | |
+| 409 | `bite_already_saved` | This `BiteId` was already posted (a double tap on Post). Nothing was written. | Show the Bite already posted. |
 | 413 | `body_too_large` | The article is over 100,000 characters. | |
 | 422 | `empty_article`, `invalid_output` | Nothing to summarize, or the model failed after its retries. | Offer manual writing. |
 | 503 | `queue_full` | 20 jobs are already waiting. | Retry in a minute. |

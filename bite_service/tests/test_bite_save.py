@@ -98,6 +98,9 @@ class FakeCursor:
         active, deleted = db.members.get(author, (False, True))
         if not active or deleted:
             raise RuntimeError("(50001, b'member_not_active')")
+        assert "bite_already_saved" in sql
+        if any(b["BiteId"] == bite for b in db.bites):
+            raise RuntimeError("(50005, b'bite_already_saved')")
         src_type = src_author = src_slug = None
         if src:
             if kind in (None, "Article") and src in db.articles:
@@ -426,3 +429,54 @@ def test_lookup_refuses_bad_ids(saving, body, expected):
     r = c.post("/v1/bite/lookup", json=body)
     assert r.status_code == 400 and expected in r.get_json()["Message"]
     assert r.get_json()["Data"]["code"] == "invalid_field"
+
+
+# ------------------------------------------------------------------ the BiteId reserved at creation
+def test_the_bite_is_saved_under_the_id_the_create_call_gave(saving):
+    """Yash, 18 Dec: the create call returns the BiteId, so GET /api/bites/{BiteId} works as soon
+    as the Bite is posted."""
+    c, db, _ = saving
+    made = c.post("/v1/bite/draft", json={"Format": "brief", "Body": "GreenPack opened its second plant "
+                                          "in Chakan, Pune, in March 2026. " * 30, "ContentId": ARTICLE,
+                                          "Wait": True}).get_json()["Data"]
+    post = made["BitePost"]
+    assert post["BiteId"] == made["BiteId"]
+    r = c.post("/v1/bite/draft/save", json=post, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["Data"]["BiteId"] == made["BiteId"] == db.bites[0]["BiteId"]
+
+
+def test_saving_the_same_bite_id_twice_is_refused_not_duplicated(saving):
+    c, db, _ = saving
+    bite_id = str(uuid.uuid4())
+    first = c.post("/v1/bite/draft/save", json={**BODY, "BiteId": bite_id}, headers={"X-Bonc-Token": jwt()})
+    assert first.status_code == 200 and first.get_json()["Data"]["BiteId"] == bite_id
+    again = c.post("/v1/bite/draft/save", json={**BODY, "BiteId": bite_id.upper()}, headers={"X-Bonc-Token": jwt()})
+    assert again.status_code == 409
+    assert again.get_json()["Data"]["code"] == "bite_already_saved"
+    assert again.get_json()["Message"] == "This Bite has already been posted." and len(db.bites) == 1
+
+
+def test_a_save_without_bite_id_gets_a_new_one(saving):
+    c, _, _ = saving
+    r = c.post("/v1/bite/draft/save", json=BODY, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200 and uuid.UUID(r.get_json()["Data"]["BiteId"])
+    bad = c.post("/v1/bite/draft/save", json={**BODY, "BiteId": "abc"}, headers={"X-Bonc-Token": jwt()})
+    assert bad.status_code == 400 and bad.get_json()["Message"] == "BiteId must be a GUID."
+
+
+def test_a_key_clash_at_the_same_moment_is_the_same_refusal():
+    from app.bite_store import BiteStore, SaveRefused as Refused
+
+    class Cur:
+        def execute(self, sql, params=()):
+            raise RuntimeError("(2627, b\"Violation of PRIMARY KEY constraint 'PK_Bites'.\")")
+
+    class Conn:
+        def cursor(self):
+            return Cur()
+
+    store = BiteStore(DbSettings(server="db", database="d", user="u"), connect=Conn)
+    with pytest.raises(Refused) as e:
+        store._run("INSERT", ())
+    assert e.value.status == 409 and e.value.code == "bite_already_saved"

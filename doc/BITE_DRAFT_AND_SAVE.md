@@ -163,6 +163,7 @@ Content-Type: application/json
 | `Font` | no | `serif` \| `mono` \| `hand` \| `casual` \| `condensed` (empty = app default) | `Font must be one of: …` |
 | `Location` | no | at most 200 | `Location can be at most 200 characters.` |
 | `SourcePostId` | no | the source article's or post's id, as `BitePost` has it | `The original post or article was not found.` (404) |
+| `BiteId` | no | the id the create call reserved (`BitePost.BiteId`); left out: a new one | `This Bite has already been posted.` (409) |
 | `SourceType` | no | `Article`, `NetworkArticle` or `Quick BONC`; without it, articles are searched first, then posts. Only says where to look: the type stored is the one the source really is | `SourceType must be Article or Quick BONC.` |
 
 **Answer:** `200`, `Message: "Bite posted."`. `Data` is the saved Bite, shaped like the
@@ -254,7 +255,7 @@ Building the save body from what is on screen:
 | Save field | From |
 |---|---|
 | `Title`, `Summary`, `Hashtags` | the editor (the author's version, not `BitePost`'s) |
-| `SourcePostId`, `SourceType` | `BitePost` as it is: don't build them yourself |
+| `BiteId`, `SourcePostId`, `SourceType` | `BitePost` as it is: don't build them yourself |
 | `KeyPoints`, `Tagline`, `TaglineStyle`, `TaglineX/Y`, `Location` | the card editor |
 | `ImageUrl` | upload the photo first (`POST /api/commonService/upload-files`, `type=Post`), then send its `Path` |
 | `Background`, `Font` | the pickers, as the values in the table above. Send nothing for "default". |
@@ -265,6 +266,21 @@ Building the save body from what is on screen:
 |---|---|
 | **Delete** (menu on the member's own card, `IsMine: true`) | `DELETE /v1/bite/draft/save/{BiteId}` |
 | Like, save, view, repost, comments, send | the backend's existing `/api/bites/...` endpoints: unchanged |
+
+### The BiteId is known from the start
+
+Every create call, `POST /v1/bite/draft` and `POST /v1/bite/summary`, answers with a
+**`Data.BiteId`** at once, before the Bite is written. The same id is in every later answer for the
+job, in the stream's `done` event and in `BitePost`. The save writes the Bite **under that id**,
+so once it is posted, `GET /api/bites/{BiteId}` finds it.
+
+- Send it back in the save body as `BiteId` (`BitePost` already has it). Left out, the save makes a
+  new id.
+- Saving the same `BiteId` twice is refused, `409 bite_already_saved` "This Bite has already been
+  posted.", and nothing is written: a double tap on Post can't make two Bites.
+- A second create tap for the same article (same `ContentId`, format, Advanced) returns the same
+  job, so the same `BiteId`. A new job (another format, "Regenerate") has a new one.
+- The id means nothing until the save: a Bite never posted is never in the database.
 
 ### Feed card: "View BONC Bite" or "Make a Bite"
 
