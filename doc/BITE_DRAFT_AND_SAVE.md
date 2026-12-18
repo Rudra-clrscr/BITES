@@ -196,6 +196,7 @@ feed:
 | `SourcePostId` | The source's id. |
 | `SourceSlug` | The article's or network article's `Slug`, to open "Read full post" by its address. Only in this answer: `dbo.Bites` has no slug column, so the backend's Bite APIs find it through `SourcePostId`. `null` for posts, which have no slug. |
 | `SourceAuthorId` | The source's writer, for "Originally by". |
+| `SourceLinked` | `true` when the source's own row now carries this `BiteId` (its `BiteId` column, since 18 Dec: see "Feed card" below). `false` for a Bite written from scratch, or while that column is not added yet. |
 
 **Keep `BiteId`**: the card needs it for Delete.
 
@@ -225,7 +226,8 @@ X-Bonc-Token: <member token>
 
 It deletes the way the backend does: the Bite is **hidden** (`IsDeleted = 1`, `DeletedAt`), not
 erased, and disappears from every feed. Only its **author** may delete it, or a member with
-the `Admin` or `SuperAdmin` role.
+the `Admin` or `SuperAdmin` role. In the same transaction the source's `BiteId` column moves to
+its newest remaining live Bite, or back to `NULL` when none is left.
 
 | Status | Message | |
 |---|---|---|
@@ -284,7 +286,21 @@ so once it is posted, `GET /api/bites/{BiteId}` finds it.
 
 ### Feed card: "View BONC Bite" or "Make a Bite"
 
-One call per page of the feed tells which posts already have a Bite:
+**Read it with the post (since 18 Dec).** `dbo.Articles`, `dbo.NetworkArticles` and `dbo.Posts`
+each have a `BiteId` column: the newest live Bite made from that row, or
+`NULL`. The feed query that loads the posts already has it, so it costs no extra call:
+
+- `BiteId` is set → **"⚡ View BONC Bite"**, which opens `GET /api/bites/{BiteId}`;
+- `BiteId` is `NULL` → **"⚡ Make a Bite"**.
+
+This service keeps the column right: a save sets it and a delete moves it to the next newest
+Bite or back to `NULL`, each in the same transaction as the Bite. Nothing else should write it.
+It does not change when a member is deactivated, so the Bite API should still hide Bites of
+members who are not active (as `GET /api/bites` does). The column is added by
+[db/bite_source_link.sql](../db/bite_source_link.sql), which also fills it for earlier Bites.
+
+**Or ask this service.** Without the column (or for the read time and how many Bites a post
+has), one call per page of the feed tells which posts already have a Bite:
 
 ```http
 POST /v1/bite/lookup
@@ -378,3 +394,7 @@ needs:
 - read a few columns to check the author and find a source's writer.
 
 It cannot read members' other data or erase rows. Run it once per database (Staging, then Prod).
+
+Then [db/bite_source_link.sql](../db/bite_source_link.sql), once per database too: it adds the
+`BiteId` column to the three source tables, lets the login write only that column, and fills it
+for Bites made earlier.
