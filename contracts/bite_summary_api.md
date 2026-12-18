@@ -4,6 +4,12 @@
 **Producer:** `bite_service/` (Flask, on the Bite model VPS, in front of Ollama running the BONC B&G AI model)
 **Consumer:** the BONC ASP.NET Core server. Nothing else calls this service.
 
+> **Changed since this draft (Dec 2026):** this service now also **stores** Bites. The site saves
+> every Bite, from either flow, with `POST /v1/bite/draft/save`, which writes `dbo.Bites` and
+> checks the length rule itself; the BONC backend writes no Bites and only reads them. The app
+> also calls this service directly (the API is open). Where this contract says the .NET server
+> stores Bites or checks 750 / 80 on save, read [doc/BITE_DRAFT_AND_SAVE.md](../doc/BITE_DRAFT_AND_SAVE.md).
+
 ## Who does what
 
 | The .NET server | This service |

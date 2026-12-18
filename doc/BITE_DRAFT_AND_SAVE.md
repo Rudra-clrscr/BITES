@@ -25,11 +25,13 @@ BONC makes Bites in two places, and each has its own set of endpoints:
 |---|---|---|
 | AI writes the Bite | `POST /v1/bite/summary` | `POST /v1/bite/draft` |
 | Live text while it is written | `GET /v1/bite/summary/{jobId}/stream` | `GET /v1/bite/draft/{jobId}/stream` |
-| Saved to the database by | the **backend**: `POST /api/bites` | **this service**: `POST /v1/bite/draft/save` |
-| Deleted by | the **backend**: `DELETE /api/bites/{biteId}` | **this service**: `DELETE /v1/bite/draft/save/{biteId}` |
+| Saved to the database by | **this service**: `POST /v1/bite/draft/save` | **this service**: `POST /v1/bite/draft/save` |
+| Deleted by | **this service**: `DELETE /v1/bite/draft/save/{biteId}` | **this service**: `DELETE /v1/bite/draft/save/{biteId}` |
 
-Both end up as the same kind of row in the same `dbo.Bites` table, so a Bite looks the same in
-the feed, on profiles and in search whichever way it was made.
+**This service is the only one that writes Bites.** The site saves both kinds through
+`POST /v1/bite/draft/save`; the BONC backend writes nothing to `dbo.Bites` and only reads it
+(feed, Bite detail, profiles, search). So a Bite looks the same everywhere whichever way it was
+made.
 
 ```
  Create Bite screen
@@ -280,37 +282,35 @@ browser, CORS has to be enabled for the BONC web origins. The headers allowed mu
 ## 5. What changes for the summary endpoints (feature A)
 
 **Nothing breaks.** `POST /v1/bite/summary` and its `/{jobId}`, `/stream` and `DELETE` calls work
-exactly as before, with the same request and the same answer. The Bite made while writing an
-article keeps its current flow.
+exactly as before, with the same request and the same answer.
 
 What the teams should know:
 
-1. **Saving and deleting stay with the backend for feature A.** Bites from `/v1/bite/summary`
-   are saved with the backend's `POST /api/bites` and deleted with its
-   `DELETE /api/bites/{biteId}`, as today. Use `/v1/bite/draft/save` only in the Create Bite
-   feature, so each feature has one owner for its Bites.
+1. **Feature A saves and deletes through this service too.** Bites from `/v1/bite/summary` are
+   saved with `POST /v1/bite/draft/save` and deleted with `DELETE /v1/bite/draft/save/{biteId}`,
+   like Create Bite. The backend does not write Bites.
 2. **`DELETE /v1/bite/summary/{jobId}` cancels an AI job; it never deletes a Bite.** The same
    holds for `DELETE /v1/bite/draft/{jobId}`.
-3. **Turning a summary `Result` into the backend's `POST /api/bites` body:** apply the same
-   mapping `BitePost` uses:
+3. **Turning a summary `Result` into the save body** (`/v1/bite/summary` has no `BitePost`):
+   apply the same mapping `BitePost` uses:
    - `Title` = `Result.Headline`;
    - `Summary` = `Result.Summary`;
    - `Hashtags` = `Result.Hashtags` without `#`;
    - `SourcePostId` = the article's id;
-   - `SourceType`: `Article` for articles, `Quick BONC` for posts.
+   - `SourceType`: `Article`, `NetworkArticle` or `Quick BONC`. It only says where to look: the
+     save stores the type the source really is.
 4. **Optional:** feature A can switch to `/v1/bite/draft` by changing only the path
    (`/summary` → `/draft`, in all four calls). The request, the events and `Result` are the
-   same, and it gets `BitePost` ready-made. It still saves through the backend.
-5. **For the backend team: column width, both features.** `dbo.Bites.Summary` is
-   `nvarchar(1000)` on Staging and `nvarchar(750)` on Prod. SQL Server counts every character
+   same, and it gets `BitePost` ready-made, so no mapping is needed.
+5. **Column width, both features.** `dbo.Bites.Summary` was `nvarchar(1000)` on Staging and
+   `nvarchar(750)` on Prod on 15 Dec; on 17 Dec Prod's columns matched Staging's. SQL Server counts every character
    *including spaces*, and Indic text takes more (क्ष is 3). Our 750 doesn't count spaces, so a
    full Bite can be longer by SQL Server's count:
    - English, at our 750: about 880, which fits on Staging but **not on Prod**;
    - Hindi or Tamil: up to about 1,600, which fits on neither.
 
    **Widen `Summary` to `nvarchar(2000)` on both before Create Bite goes live on Prod.** Until
-   then, an over-long Bite is refused with `too_long_for_database` (Create Bite) or fails in the
-   backend (feature A).
+   then, an over-long Bite is refused with `too_long_for_database`.
 
 ---
 

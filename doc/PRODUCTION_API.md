@@ -46,7 +46,7 @@ differ between the two databases. A staging token sent to production gives
 
 | Endpoint | What it does | When to call it |
 |---|---|---|
-| `POST /v1/bite/summary` | Starts a Bite from an article. Answers **202** with a `JobId` and `StreamUrl`, or **200** with the finished Bite when the body has `"Wait": true`. | A Bite made while publishing an article. The **backend** saves it (`POST /api/bites`). |
+| `POST /v1/bite/summary` | Starts a Bite from an article. Answers **202** with a `JobId` and `StreamUrl`, or **200** with the finished Bite when the body has `"Wait": true`. | A Bite made while publishing an article. Saved like every Bite, with `POST /v1/bite/draft/save`. |
 | `GET /v1/bite/summary/{id}/stream` | The Bite as it is written (Server-Sent Events): `queue`, `started`, `headline`, `summary`, then `done` with the final `Result`. | To show the Bite being written live. |
 | `GET /v1/bite/summary/{id}` | A snapshot of the job: `Status`, `Position`, text so far, `Result` when done. | To poll instead of streaming, or after reconnecting. |
 | `DELETE /v1/bite/summary/{id}` | Cancels the job. | When the author leaves the preview. This frees the model for the next person. |
@@ -105,15 +105,18 @@ the BONC web origins.
 
 ## 4. Typical flows
 
-**Bite while publishing an article** (the backend saves it):
+This service is the only one that writes Bites: both flows save with `POST /v1/bite/draft/save`.
+The backend only reads them (feed, Bite detail).
+
+**Bite while publishing an article:**
 
 ```
 POST /v1/bite/summary  {"Body": "...", "Title": "...", "ContentId": "<article id>"}  → 202, JobId
 GET  /v1/bite/summary/{JobId}/stream   → headline / summary text … done (Result)
-     the author edits; the backend saves with POST /api/bites
+POST /v1/bite/draft/save   X-Bonc-Token: <token>   body built from Result (BITE_DRAFT_AND_SAVE.md §5)
 ```
 
-**Create Bite** (this service saves it):
+**Create Bite:**
 
 ```
 POST /v1/bite/draft    {"Body": "...", "ContentId": "<post id>", "SourceType": "post"}  → 202, JobId
@@ -154,8 +157,9 @@ Field-by-field request and answer tables are in [API_ENDPOINTS.md](API_ENDPOINTS
   (`EstimatedWaitSec` + about 3 minutes), and send `DELETE` only when the author leaves.
 - Jobs are kept in memory for 15 minutes after they finish and are lost on a restart.
 - **Limits:** summary 750 characters, headline 80 (spaces don't count; an Indic conjunct counts 1);
-  up to 5 hashtags of up to 30 characters, which don't count towards the 750. The backend must
-  check these when it saves the author's edits.
+  up to 5 hashtags of up to 30 characters, which don't count towards the 750. On save,
+  `POST /v1/bite/draft/save` checks the author's edited text: `Summary` 750, `Title` 150, up to
+  30 hashtags of up to 100 characters.
 
 ---
 
