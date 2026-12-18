@@ -63,6 +63,9 @@ class Job:
         self.error: dict | None = None
         self.cancel = threading.Event()
         self.partial = {"headline": "", "summary": ""}
+        # A Bite's id, reserved now: the answer to the create call already carries it, and
+        # POST /v1/bite/draft/save writes the Bite under it. None for a translation.
+        self.bite_id = None if isinstance(article, TranslateRequest) else str(uuid.uuid4())
 
     @property
     def done(self) -> bool:
@@ -155,6 +158,7 @@ class JobQueue:
             return {
                 "JobId": job.id,
                 "Kind": "translate" if isinstance(job.article, TranslateRequest) else "bite",
+                "BiteId": job.bite_id,
                 "Status": job.status,
                 "Position": pos,
                 "EstimatedWaitSec": self._wait_estimate(pos) if job.status == "queued" else None,

@@ -127,6 +127,7 @@ paths:
                 Data:
                   JobId: 9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50
                   Kind: bite
+                  BiteId: 3956bc53-250b-4d74-b541-19386d2d5b6d
                   Status: succeeded
                   Position: null
                   EstimatedWaitSec: null
@@ -188,6 +189,7 @@ paths:
                 Data:
                   JobId: 9f1c2a7e4b5d4c3e8a6f0b1d2c3e4f50
                   Kind: bite
+                  BiteId: 3956bc53-250b-4d74-b541-19386d2d5b6d
                   Status: queued
                   Position: 2
                   EstimatedWaitSec: 120
@@ -461,6 +463,7 @@ paths:
                 Hashtags: {type: array, maxItems: 30, items: {type: string, maxLength: 100}}
                 SourcePostId: {type: string, format: uuid}
                 SourceType: {type: string, enum: [Article, NetworkArticle, Quick BONC]}
+                BiteId: {type: string, format: uuid, description: "The id the create call reserved (`Data.BiteId`, in `BitePost`): the Bite is saved under it. Left out: a new one. Already saved: `409 bite_already_saved`, nothing written."}
             example:
               Title: GreenPack opens second Pune plant
               Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people. #Packaging
@@ -493,6 +496,11 @@ paths:
               schema: {$ref: "#/components/schemas/ErrorEnvelope"}
         "404":
           description: "`source_not_found`: The original post or article was not found."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "409":
+          description: "`bite_already_saved`: This Bite has already been posted (its `BiteId` is in the database). Nothing was written."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorEnvelope"}
@@ -1372,6 +1380,7 @@ components:
       properties:
         JobId: {type: string}
         Kind: {type: string, enum: [bite, translate], description: "`bite` (POST /v1/bite/summary) or `translate` (POST /v1/bite/translate)."}
+        BiteId: {type: string, format: uuid, nullable: true, description: "Reserved when the job is created: the Bite is saved under this id by `POST /v1/bite/draft/save` (send it as `BiteId`), so `GET /api/bites/{BiteId}` finds it once posted. The same in every answer for the job and in the stream's `done` event. Null for a translation."}
         Status: {type: string, enum: [queued, running, succeeded, failed, cancelled]}
         Position: {type: integer, nullable: true, description: "0 while running, 1+ in the queue, null when finished."}
         EstimatedWaitSec: {type: integer, nullable: true}
@@ -1412,6 +1421,7 @@ components:
       nullable: true
       description: The body of the BONC backend's `POST /api/bites`, from the finished Bite. Null until the job has succeeded. The frontend adds the card's look before sending it.
       properties:
+        BiteId: {type: string, format: uuid, description: "The job's reserved BiteId: the save writes the Bite under it."}
         Title: {type: string, maxLength: 150}
         Summary: {type: string}
         KeyPoints: {type: array, items: {type: string}, description: "Always empty: the frontend fills it."}

@@ -550,10 +550,14 @@ def _stream_job(job_id: str, create: bool = False):
         while True:
             events = queue.wait_events(job, after, timeout=heartbeat)
             for event in events:
-                if create and event.kind == "done" and isinstance(job.article, Article):
-                    data = {**event.data, "BitePost": bite_post({
-                        "Kind": "bite", "Result": event.data.get("Result"),
-                        "ContentId": job.article.content_id, "SourceType": job.article.source_type})}
+                if event.kind == "done" and isinstance(job.article, Article):
+                    # Every Bite's done event names the BiteId it will be saved under; the draft's
+                    # also carries BitePost.
+                    data = {**event.data, "BiteId": job.bite_id}
+                    if create:
+                        data["BitePost"] = bite_post({
+                            "Kind": "bite", "Result": event.data.get("Result"), "BiteId": job.bite_id,
+                            "ContentId": job.article.content_id, "SourceType": job.article.source_type})
                     event = type(event)(event.seq, event.kind, data)
                 yield _sse(event)
                 after = event.seq

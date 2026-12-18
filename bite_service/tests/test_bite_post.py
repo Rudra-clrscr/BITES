@@ -1,6 +1,7 @@
 """POST /v1/bite/draft: the clone of /v1/bite/summary whose answers carry Data.BitePost, the
 body of the backend's POST /api/bites."""
 import json
+import uuid
 
 from app.bite_post import TITLE_MAX, bite_post
 from tests.test_api import GOOD, LONG, app_client, make_app, parse_sse  # noqa: F401 - fixture
@@ -20,7 +21,7 @@ def test_wait_returns_the_bite_and_its_post_body():
         assert r.status_code == 200
         data = r.get_json()["Data"]
         post = data["BitePost"]
-        assert post == {"Title": data["Result"]["Headline"], "Summary": data["Result"]["Summary"],
+        assert post == {"BiteId": data["BiteId"], "Title": data["Result"]["Headline"], "Summary": data["Result"]["Summary"],
                         "KeyPoints": [], "Hashtags": [t.lstrip("#") for t in data["Result"]["Hashtags"]],
                         "SourcePostId": GUID, "SourceType": "Quick BONC"}
         assert data["StreamUrl"] == f"/v1/bite/draft/{data['JobId']}/stream"
@@ -74,3 +75,39 @@ def test_source_types_map_to_the_backend_names():
                           "Result": {"Headline": "h", "Summary": "s"}})["SourceType"]
     assert [source(k) for k in ("article", "network_article", "post", "group_post")] == \
         ["Article", "NetworkArticle", "Quick BONC", "Quick BONC"]
+
+
+def test_every_bite_job_reserves_its_bite_id(app_client):
+    """Yash, 18 Dec: the create call's answer carries the BiteId the Bite will be saved under."""
+    c, _ = app_client
+    r = c.post("/v1/bite/summary", json={"Format": "brief", "Body": LONG, "ContentId": GUID})
+    data = r.get_json()["Data"]
+    assert r.status_code == 202 and str(uuid.UUID(data["BiteId"])) == data["BiteId"]
+    assert c.get(f"/v1/bite/summary/{data['JobId']}").get_json()["Data"]["BiteId"] == data["BiteId"]
+    # a second tap returns the same job, so the same BiteId
+    again = c.post("/v1/bite/summary", json={"Format": "brief", "Body": LONG, "ContentId": GUID}).get_json()["Data"]
+    assert again["JobId"] == data["JobId"] and again["BiteId"] == data["BiteId"]
+    other = c.post("/v1/bite/draft", json={"Format": "highlights", "Body": LONG}).get_json()["Data"]
+    assert other["BiteId"] not in (None, data["BiteId"])
+
+
+def test_a_translation_has_no_bite_id(app_client):
+    c, _ = app_client
+    r = c.post("/v1/bite/translate", json={"Summary": "GreenPack opened its second plant in Pune.",
+                                          "TargetLanguage": "hi"})
+    assert r.get_json()["Data"]["BiteId"] is None
+
+
+def test_the_stream_done_event_names_the_bite_id():
+    app, _ = make_app([GOOD, GOOD])
+    c = app.test_client()
+    for path in ("summary", "draft"):
+        data = c.post(f"/v1/bite/{path}", json={"Format": "brief", "Body": LONG}).get_json()["Data"]
+        events = parse_sse(c.get(f"/v1/bite/{path}/{data['JobId']}/stream").get_data(as_text=True))
+        done = [e for e in events if e[1] == "done"][0][2]
+        assert done["BiteId"] == data["BiteId"]
+        if path == "draft":
+            assert done["BitePost"]["BiteId"] == data["BiteId"]
+        else:
+            assert "BitePost" not in done
+    app.extensions["bite"].queue.stop()
