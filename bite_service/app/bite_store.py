@@ -234,10 +234,12 @@ BEGIN
     SET @linked = 1;
     IF {can_flag}
     BEGIN
-        -- not where Bites holds the old feature's generated Bite (JSON); IsBite is never read
-        SET @link = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET IsBite = 1, Bites = LOWER(CONVERT(nvarchar(36), @b))'
-            + N' WHERE Id = @s AND (Bites IS NULL OR TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL);';
-        EXEC sp_executesql @link, N'@b uniqueidentifier, @s uniqueidentifier', @bite, @src;
+        -- Bites = {{"BiteId":"<id>"}}: the backend sends Bites on as JSON (a bare id comes out null).
+        -- Not where Bites holds the old feature's generated Bite; IsBite is never read.
+        DECLARE @json nvarchar(100) = N'{{"BiteId":"' + LOWER(CONVERT(nvarchar(36), @bite)) + N'"}}';
+        SET @link = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET IsBite = 1, Bites = @j'
+            + N' WHERE Id = @s AND (Bites IS NULL OR ' + {our_id} + N' IS NOT NULL);';
+        EXEC sp_executesql @link, N'@j nvarchar(100), @s uniqueidentifier', @json, @src;
     END
 END
 {finish};
@@ -259,7 +261,7 @@ SELECT MIN(x.Id), 'bite', @bite FROM dbo.Hashtags x JOIN @tags t ON x.Name = t.N
 _DELETE_SQL = """
 SET NOCOUNT ON; SET XACT_ABORT ON;
 DECLARE @bite uniqueidentifier = %s, @member uniqueidentifier = %s, @admin bit = %s, @owner uniqueidentifier;
-DECLARE @src uniqueidentifier, @next uniqueidentifier, @srcTable sysname, @link nvarchar(500);
+DECLARE @src uniqueidentifier, @next uniqueidentifier, @srcTable sysname, @link nvarchar(500), @nextJson nvarchar(100);
 SELECT @owner = AuthorId, @src = SourcePostId FROM dbo.Bites WHERE BiteId = @bite AND IsDeleted = 0;
 IF @owner IS NULL THROW 50003, 'bite_not_found', 1;
 IF @owner <> @member AND @admin = 0 THROW 50004, 'not_the_author', 1;
@@ -271,6 +273,7 @@ BEGIN
     SELECT TOP 1 @next = b.BiteId FROM dbo.Bites b JOIN dbo.BoncUser u ON u.UserRowId = b.AuthorId
     WHERE b.SourcePostId = @src AND b.IsDeleted = 0 AND ISNULL(u.IsActive, 1) = 1 AND ISNULL(u.IsDeleted, 0) = 0
     ORDER BY b.CreatedAt DESC;
+    SET @nextJson = CASE WHEN @next IS NULL THEN NULL ELSE N'{"BiteId":"' + LOWER(CONVERT(nvarchar(36), @next)) + N'"}' END;
     DECLARE @tables TABLE (Name sysname NOT NULL PRIMARY KEY);
     INSERT INTO @tables VALUES (N'Articles'), (N'NetworkArticles'), (N'Posts'), (N'GroupPosts');
     WHILE EXISTS (SELECT 1 FROM @tables)
@@ -286,9 +289,10 @@ BEGIN
             BEGIN
                 -- only where Bites still names this Bite (never the old feature's JSON)
                 SET @link = N'UPDATE dbo.' + QUOTENAME(@srcTable)
-                    + N' SET IsBite = CASE WHEN @n IS NULL THEN 0 ELSE 1 END, Bites = LOWER(CONVERT(nvarchar(36), @n))'
-                    + N' WHERE Id = @s AND TRY_CONVERT(uniqueidentifier, Bites) = @b;';
-                EXEC sp_executesql @link, N'@n uniqueidentifier, @s uniqueidentifier, @b uniqueidentifier', @next, @src, @bite;
+                    + N' SET IsBite = CASE WHEN @n IS NULL THEN 0 ELSE 1 END, Bites = @j'
+                    + N' WHERE Id = @s AND ' + {our_id} + N' = @b;';
+                EXEC sp_executesql @link, N'@n uniqueidentifier, @j nvarchar(100), @s uniqueidentifier, @b uniqueidentifier',
+                                   @next, @nextJson, @src, @bite;
             END
         END
     END
@@ -305,8 +309,10 @@ SELECT 1;
 # The backend's feed does not send that new column, but it does send each article's old
 # IsBite / Bites fields (from an earlier Bite feature, unused: false/NULL on every article on
 # 18 Dec). So on Articles and NetworkArticles the same update also sets IsBite = 1 and
-# Bites = the BiteId (lower case), and a delete moves or clears them: the site shows
-# "View BONC Bite" from the feed it already loads (db/bite_feed_flag.sql grants and backfills).
+# Bites = {"BiteId":"<id>"} (JSON: the backend parses Bites and sends it on as an object, so a
+# bare id came out null - tried on Staging, 18 Dec), and a delete moves or clears them. The
+# backend's article lists (/api/Article/GetAllArticles, /api/NetworkArticle/GetAll) send both;
+# its mixed feed and slug detail always send false/null. db/bite_feed_flag.sql grants and backfills.
 # Posts have no such fields. BiteStatus / BiteError are left alone, and so is a Bites value that
 # is not empty and not a BiteId: the old feature stored its generated Bite there as JSON
 # ({"Headline": ...}; 19 such articles on Staging, none on Prod, 18 Dec).
@@ -318,7 +324,13 @@ _CAN_FLAG = ("COL_LENGTH(N'dbo.' + @srcTable, N'IsBite') IS NOT NULL"
              " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'UPDATE', N'IsBite', N'COLUMN') = 1"
              " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'UPDATE', N'Bites', N'COLUMN') = 1"
              " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'SELECT', N'Bites', N'COLUMN') = 1")
-_DELETE_SQL = _DELETE_SQL.replace("{can_link}", _CAN_LINK).replace("{can_flag}", _CAN_FLAG)
+# The BiteId a Bites value names, or NULL: {"BiteId":"<id>"}, or a bare id (written 18 Dec before
+# the JSON form). The old feature's {"Headline": ...} names none. As text for the dynamic SQL.
+# CASE, not AND: JSON_VALUE fails on text that is not JSON, and AND may evaluate it anyway.
+_OUR_ID = ("N'COALESCE(TRY_CONVERT(uniqueidentifier, CASE WHEN ISJSON(Bites) = 1 THEN JSON_VALUE(Bites, ''$.BiteId'') END),"
+           " TRY_CONVERT(uniqueidentifier, Bites))'")
+_DELETE_SQL = (_DELETE_SQL.replace("{can_link}", _CAN_LINK).replace("{can_flag}", _CAN_FLAG)
+               .replace("{our_id}", _OUR_ID))
 
 # The batches' own refusals (THROW 5000x) -> (HTTP status, the backend's message, field).
 _REFUSALS = {
@@ -451,7 +463,7 @@ class BiteStore:
         tags_insert = ("INSERT INTO @tags (Name) VALUES " + ", ".join(["(%s)"] * len(row.hashtags)) + ";"
                        if row.hashtags else "")
         sql = _SAVE_SQL.format(tags_insert=tags_insert, tags_write=_TAGS_WRITE if row.hashtags else "",
-                               can_link=_CAN_LINK, can_flag=_CAN_FLAG, finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
+                               can_link=_CAN_LINK, can_flag=_CAN_FLAG, our_id=_OUR_ID, finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
         params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
                   key_points, row.image_url, row.background, row.font, row.location)
