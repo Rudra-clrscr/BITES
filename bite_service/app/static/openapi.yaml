@@ -431,6 +431,10 @@ paths:
         source's writer is looked up (articles first, then posts) and saved as `SourceAuthorId`.
         `SourceType` is stored as the source really is: `Article`, `NetworkArticle` or `Quick BONC`.
         The answer also has `SourceSlug`: the article's or network article's `Slug` (null for posts).
+        In the same transaction the source's own row gets this `BiteId` (`Articles`, `NetworkArticles`,
+        `Posts` column `BiteId`, so a feed knows "View BONC Bite" with no extra call);
+        `SourceLinked` says whether it did (false with no source, or before that column is added).
+        Deleting the Bite moves the column to the source's newest remaining Bite, or back to null.
 
         **Not done here:** @mentions and their notifications (`Mentions`, `MentionUserIds` are
         ignored). Off (`503 db_not_configured`) until `BITE_DB_*` and `BONC_BACKEND_URL` are set.
@@ -475,7 +479,7 @@ paths:
               SourceType: Article
       responses:
         "200":
-          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `CreatedAt`, counters 0, `IsMine: true`)."
+          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `SourceLinked`, `CreatedAt`, counters 0, `IsMine: true`)."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Envelope"}

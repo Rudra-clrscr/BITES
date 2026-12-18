@@ -37,6 +37,8 @@ class FakeDb:
         self.slugs = {ARTICLE: "greenpack-opens-second-pune-plant", NETWORK_ARTICLE: "edge-ai-moves-off-the-cloud"}
         self.widths = {"Title": 150, "Summary": 1000, "KeyPoints": 1000, "Location": 200, "ImageUrl": 1000, "Tagline": 60}
         self.fail_on = None
+        self.link_column = False   # the sources' BiteId column (db/bite_source_link.sql) and its grant
+        self.links = {}            # source id -> BiteId in that column
 
     def connect(self):
         return FakeConn(self)
@@ -86,6 +88,12 @@ class FakeCursor:
             if bite["AuthorId"] != member and not admin:
                 raise RuntimeError("(50004, b'not_the_author')")
             bite["IsDeleted"], bite["DeletedAt"] = True, "now"
+            assert "COL_LENGTH(N'dbo.' + @srcTable, N'BiteId')" in sql and "AND BiteId = @b" in sql
+            src = bite["SourcePostId"]
+            if db.link_column and src and db.links.get(src) == bite_id:
+                live = [b["BiteId"] for b in db.bites if b["SourcePostId"] == src and not b.get("IsDeleted")
+                        and db.members.get(b["AuthorId"], (False, True)) == (True, False)]
+                db.links[src] = live[-1] if live else None
             self.rows = [(1,)]
             return
         assert "DECLARE @bite" in sql and "XACT_ABORT ON" in sql
@@ -109,9 +117,13 @@ class FakeCursor:
                 src_type, src_author, src_slug = "NetworkArticle", db.network_articles[src], db.slugs.get(src)
             if src_type is None:
                 raise RuntimeError("(50002, b'source_not_found')")
+        assert "QUOTENAME(@srcTable) + N' SET BiteId = @b WHERE Id = @s;'" in sql and "HAS_PERMS_BY_NAME" in sql
+        linked = bool(src_type) and db.link_column
         if "ROLLBACK TRANSACTION" in sql:
             db.dry_runs += 1
         else:
+            if linked:
+                db.links[src] = bite
             db.bites.append({"BiteId": bite, "AuthorId": author, **values, "SourcePostId": src,
                              "SourceType": src_type, "SourceAuthorId": src_author, "SourceSlug": src_slug})
             for tag in tags:
@@ -122,7 +134,7 @@ class FakeCursor:
                     found = [max(db.hashtags) + 1]
                     db.hashtags[found[0]] = {"Name": tag, "UsageCount": 1}
                 db.usages.append((min(found), "bite", bite))
-        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug)]
+        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug, int(linked))]
 
     def fetchone(self):
         return self.rows.pop(0) if self.rows else None
@@ -372,6 +384,52 @@ def test_delete_needs_a_sign_in_and_a_real_id(saving):
     r = c.delete(f"/v1/bite/draft/save/{uuid.uuid4()}", headers={"X-Bonc-Token": jwt()})
     assert r.status_code == 404 and r.get_json()["Data"]["code"] == "bite_not_found"
     assert not db.bites[0].get("IsDeleted")
+
+
+# ------------------------------------------------------------------ the source row's BiteId
+def test_the_source_row_carries_its_newest_bite(saving):
+    """Articles/NetworkArticles/Posts/GroupPosts.BiteId, so a feed knows without a lookup."""
+    c, db, _ = saving
+    db.link_column = True
+    r = c.post("/v1/bite/draft/save", json=BODY, headers={"X-Bonc-Token": jwt()})
+    first = r.get_json()["Data"]
+    assert first["SourceLinked"] is True and db.links == {ARTICLE: first["BiteId"]}
+    second = c.post("/v1/bite/draft/save", json={**BODY, "Title": "Again"},
+                    headers={"X-Bonc-Token": jwt()}).get_json()["Data"]["BiteId"]
+    assert db.links[ARTICLE] == second                        # the newest Bite wins
+    network = c.post("/v1/bite/draft/save", json={**BODY, "SourcePostId": NETWORK_ARTICLE},
+                     headers={"X-Bonc-Token": jwt()}).get_json()["Data"]
+    assert network["SourceLinked"] is True and db.links[NETWORK_ARTICLE] == network["BiteId"]
+
+
+def test_deleting_moves_the_source_to_its_next_bite_then_clears_it(saving):
+    c, db, _ = saving
+    db.link_column = True
+    first = _saved(c)
+    second = _saved(c)
+    assert c.delete(f"/v1/bite/draft/save/{first}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+    assert db.links[ARTICLE] == second                        # an older Bite's delete changes nothing
+    assert c.delete(f"/v1/bite/draft/save/{second}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+    assert db.links[ARTICLE] is None                          # none left: back to "Make a Bite"
+
+
+def test_saving_works_the_same_before_the_column_exists(saving):
+    """The service may be deployed before db/bite_source_link.sql is run."""
+    c, db, _ = saving
+    r = c.post("/v1/bite/draft/save", json=BODY, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200 and r.get_json()["Data"]["SourceLinked"] is False and db.links == {}
+    bite_id = r.get_json()["Data"]["BiteId"]
+    assert c.delete(f"/v1/bite/draft/save/{bite_id}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+
+
+def test_no_source_and_dry_runs_link_nothing(saving):
+    c, db, _ = saving
+    db.link_column = True
+    body = {k: v for k, v in BODY.items() if k not in ("SourcePostId", "SourceType")}
+    r = c.post("/v1/bite/draft/save", json=body, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200 and r.get_json()["Data"]["SourceLinked"] is False
+    store = BiteStore(DbSettings(server="db", database="x", user="u"), connect=db.connect)
+    assert store.save(AUTHOR, parse(BODY), dry_run=True)["SourceLinked"] is True and db.links == {}
 
 
 # ------------------------------------------------------------------ POST/GET /v1/bite/lookup

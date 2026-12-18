@@ -198,6 +198,7 @@ _SAVE_SQL = """
 SET NOCOUNT ON; SET XACT_ABORT ON;
 DECLARE @bite uniqueidentifier = %s, @author uniqueidentifier = %s, @src uniqueidentifier = %s, @kind nvarchar(20) = %s;
 DECLARE @srcType nvarchar(20) = NULL, @srcAuthor uniqueidentifier = NULL, @srcSlug nvarchar(400) = NULL;
+DECLARE @srcTable sysname = NULL, @linked bit = 0;
 IF NOT EXISTS (SELECT 1 FROM dbo.BoncUser WHERE UserRowId = @author AND ISNULL(IsActive, 1) = 1 AND ISNULL(IsDeleted, 0) = 0)
     THROW 50001, 'member_not_active', 1;
 IF EXISTS (SELECT 1 FROM dbo.Bites WHERE BiteId = @bite) THROW 50005, 'bite_already_saved', 1;
@@ -205,15 +206,15 @@ IF @src IS NOT NULL
 BEGIN
     IF @kind IS NULL OR @kind = N'Article'
     BEGIN
-        SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Article', @srcSlug = Slug FROM dbo.Articles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+        SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Article', @srcSlug = Slug, @srcTable = N'Articles' FROM dbo.Articles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
         IF @srcType IS NULL
-            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'NetworkArticle', @srcSlug = Slug FROM dbo.NetworkArticles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'NetworkArticle', @srcSlug = Slug, @srcTable = N'NetworkArticles' FROM dbo.NetworkArticles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
     END
     IF @srcType IS NULL AND (@kind IS NULL OR @kind = N'Quick BONC')
     BEGIN
-        SELECT TOP 1 @srcAuthor = UserRowId, @srcType = N'Quick BONC' FROM dbo.Posts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+        SELECT TOP 1 @srcAuthor = UserRowId, @srcType = N'Quick BONC', @srcTable = N'Posts' FROM dbo.Posts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
         IF @srcType IS NULL
-            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Quick BONC' FROM dbo.GroupPosts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
+            SELECT TOP 1 @srcAuthor = UserId, @srcType = N'Quick BONC', @srcTable = N'GroupPosts' FROM dbo.GroupPosts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0;
     END
     IF @srcType IS NULL THROW 50002, 'source_not_found', 1;
 END
@@ -226,8 +227,14 @@ INSERT INTO dbo.Bites (BiteId, AuthorId, Title, Summary, Tagline, TaglineStyle, 
 OUTPUT INSERTED.CreatedAt INTO @created
 VALUES (@bite, @author, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, @src, @srcType, @srcAuthor);
 {tags_write}
+IF @srcTable IS NOT NULL AND {can_link}
+BEGIN
+    DECLARE @link nvarchar(300) = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET BiteId = @b WHERE Id = @s;';
+    EXEC sp_executesql @link, N'@b uniqueidentifier, @s uniqueidentifier', @bite, @src;
+    SET @linked = 1;
+END
 {finish};
-SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug FROM @created;
+SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug, @linked FROM @created;
 """
 # A tag already in dbo.Hashtags (the oldest row of that name, as there is no unique index) is
 # counted once more; a new one is added with 1. Range locks keep two saves from adding it twice.
@@ -245,13 +252,45 @@ SELECT MIN(x.Id), 'bite', @bite FROM dbo.Hashtags x JOIN @tags t ON x.Name = t.N
 _DELETE_SQL = """
 SET NOCOUNT ON; SET XACT_ABORT ON;
 DECLARE @bite uniqueidentifier = %s, @member uniqueidentifier = %s, @admin bit = %s, @owner uniqueidentifier;
-SELECT @owner = AuthorId FROM dbo.Bites WHERE BiteId = @bite AND IsDeleted = 0;
+DECLARE @src uniqueidentifier, @next uniqueidentifier, @srcTable sysname, @link nvarchar(300);
+SELECT @owner = AuthorId, @src = SourcePostId FROM dbo.Bites WHERE BiteId = @bite AND IsDeleted = 0;
 IF @owner IS NULL THROW 50003, 'bite_not_found', 1;
 IF @owner <> @member AND @admin = 0 THROW 50004, 'not_the_author', 1;
+BEGIN TRANSACTION;
 UPDATE dbo.Bites SET IsDeleted = 1, DeletedAt = SYSUTCDATETIME() WHERE BiteId = @bite AND IsDeleted = 0;
 IF @@ROWCOUNT = 0 THROW 50003, 'bite_not_found', 1;
+IF @src IS NOT NULL
+BEGIN
+    SELECT TOP 1 @next = b.BiteId FROM dbo.Bites b JOIN dbo.BoncUser u ON u.UserRowId = b.AuthorId
+    WHERE b.SourcePostId = @src AND b.IsDeleted = 0 AND ISNULL(u.IsActive, 1) = 1 AND ISNULL(u.IsDeleted, 0) = 0
+    ORDER BY b.CreatedAt DESC;
+    DECLARE @tables TABLE (Name sysname NOT NULL PRIMARY KEY);
+    INSERT INTO @tables VALUES (N'Articles'), (N'NetworkArticles'), (N'Posts'), (N'GroupPosts');
+    WHILE EXISTS (SELECT 1 FROM @tables)
+    BEGIN
+        SELECT TOP 1 @srcTable = Name FROM @tables;
+        DELETE FROM @tables WHERE Name = @srcTable;
+        IF {can_link}
+        BEGIN
+            -- only where it still points at this Bite; ids are unique across the four tables
+            SET @link = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET BiteId = @n WHERE Id = @s AND BiteId = @b;';
+            EXEC sp_executesql @link, N'@n uniqueidentifier, @s uniqueidentifier, @b uniqueidentifier', @next, @src, @bite;
+        END
+    END
+END
+COMMIT TRANSACTION;
 SELECT 1;
 """
+# The source's own row carries the BiteId of its newest live Bite (Articles, NetworkArticles,
+# Posts .BiteId; GroupPosts has none) - asked for by the site team, 18 Dec), so a feed reads it with the post and
+# needs no lookup. Written only where the column exists and this login may write it
+# (db/bite_source_link.sql adds both), so the service runs before and after that script alike.
+# The column has to be named in dynamic SQL: a batch naming a missing column fails to compile.
+_CAN_LINK = ("COL_LENGTH(N'dbo.' + @srcTable, N'BiteId') IS NOT NULL"
+             " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'UPDATE', N'BiteId', N'COLUMN') = 1"
+             " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'SELECT', N'BiteId', N'COLUMN') = 1")
+_DELETE_SQL = _DELETE_SQL.replace("{can_link}", _CAN_LINK)
+
 # Which posts already have a Bite (POST /v1/bite/lookup): per source, its newest live Bite and how
 # many live Bites it has. Deleted Bites and Bites of members who are not active are left out, so
 # the site never offers a Bite the backend would hide. {ids} is one %s per source id.
@@ -401,7 +440,8 @@ class BiteStore:
 
     def delete(self, member_id: str, bite_id: str, *, admin: bool = False) -> None:
         """Delete a Bite the way the backend does: it is hidden (IsDeleted = 1, DeletedAt = now),
-        not removed; its hashtag links and counts stay. Only its author may, or an admin.
+        not removed; its hashtag links and counts stay. Only its author may, or an admin. The
+        source's BiteId moves to its newest remaining live Bite, or back to NULL.
         Raises SaveRefused: 404 bite_not_found (unknown or already deleted), 403 not_the_author."""
         self._run(_DELETE_SQL, (bite_id, member_id, 1 if admin else 0))
         log.info("bite %s deleted by %s%s", bite_id, member_id, " (admin)" if admin else "")
@@ -415,11 +455,11 @@ class BiteStore:
         tags_insert = ("INSERT INTO @tags (Name) VALUES " + ", ".join(["(%s)"] * len(row.hashtags)) + ";"
                        if row.hashtags else "")
         sql = _SAVE_SQL.format(tags_insert=tags_insert, tags_write=_TAGS_WRITE if row.hashtags else "",
-                               finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
+                               can_link=_CAN_LINK, finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
         params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
                   key_points, row.image_url, row.background, row.font, row.location)
-        created, source_type, source_author, source_slug = self._run(
+        created, source_type, source_author, source_slug, linked = self._run(
             sql, params, before=lambda cur: self._check_widths(cur, row, key_points))
         log.info("bite %s %s for member %s (%d hashtags)", bite_id, "checked (dry run)" if dry_run else "saved",
                  author_id, len(row.hashtags))
@@ -430,7 +470,7 @@ class BiteStore:
             "TaglineY": float(row.tagline_y) if row.tagline_y is not None else None,
             "KeyPoints": row.key_points, "ImageUrl": row.image_url, "Background": row.background, "Font": row.font,
             "Location": row.location, "Hashtags": sorted(row.hashtags), "SourcePostId": row.source_post_id,
-            "SourceType": source_type, "SourceSlug": source_slug,
+            "SourceType": source_type, "SourceSlug": source_slug, "SourceLinked": bool(linked),
             "SourceAuthorId": str(source_author).lower() if source_author else None,
             "AuthorId": author_id,
             "CreatedAt": created.isoformat() + "Z" if hasattr(created, "isoformat") else str(created),
