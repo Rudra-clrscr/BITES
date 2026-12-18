@@ -547,6 +547,85 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorEnvelope"}
 
+  /v1/bite/lookup:
+    post:
+      tags: [Bites]
+      summary: Which posts already have a Bite (for "View BONC Bite")
+      description: |
+        For a page of the feed: send the post and article ids, get back the ones that already
+        have a Bite, so the card shows **"⚡ View BONC Bite · 25s read"** instead of "Make a Bite".
+        Tapping it opens the Bite with the backend's `GET /api/bites/{biteId}`.
+
+        - Up to 50 ids per call. Ids without a Bite are left out of the answer.
+        - Each found id has its **newest** live Bite (`BitesCount` says how many it has).
+          Deleted Bites, and Bites of members who are no longer active, are not counted.
+        - `ReadTimeSec` is the "25s read": words at 200 a minute, rounded up to 5 s, at least 5 s.
+        - Open: no member token. For one card, `GET /v1/bite/lookup?sourcePostIds=<id>` does the same.
+      operationId: lookupBites
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [SourcePostIds]
+              properties:
+                SourcePostIds:
+                  type: array
+                  maxItems: 50
+                  items: {type: string, format: uuid}
+                  description: Post, article or network article ids, as `SourcePostId` holds them.
+            example:
+              SourcePostIds: [71c4f934-2456-4bf1-b10b-37ea5b216c3f, bf60d470-e8d8-4ea5-a4f2-ab14672a3a1a]
+      responses:
+        "200":
+          description: "`Data.Bites`: one item per id that has a Bite."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Envelope"}
+              example:
+                Success: true
+                Message: 1 of 2 have a Bite.
+                Data:
+                  Bites:
+                    - SourcePostId: 71c4f934-2456-4bf1-b10b-37ea5b216c3f
+                      BiteId: 413b2155-078f-4915-b8ce-4adf5e7904cb
+                      SourceType: NetworkArticle
+                      Title: "Global Computer & IT Devices Industry: Lenovo, HP, Dell, Apple, ASUS,"
+                      ReadTimeSec: 25
+                      BitesCount: 3
+                      CreatedAt: "2026-12-16T13:05:36.650405Z"
+        "400":
+          description: "`invalid_field`: no ids, more than 50, or one that is not an id."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+        "503":
+          description: "`db_not_configured` or `db_unavailable`."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+    get:
+      tags: [Bites]
+      summary: The same lookup, for one card or a few
+      operationId: lookupBitesGet
+      parameters:
+        - name: sourcePostIds
+          in: query
+          required: true
+          schema: {type: string}
+          description: One id, or several separated by commas (up to 50).
+      responses:
+        "200":
+          description: Same answer as the POST.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Envelope"}
+        "400":
+          description: "`invalid_field`."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
   /v1/bite/draft/{id}:
     parameters:
       - $ref: "#/components/parameters/JobId"
