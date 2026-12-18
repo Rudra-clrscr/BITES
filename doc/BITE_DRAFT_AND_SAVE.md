@@ -196,7 +196,7 @@ feed:
 | `SourcePostId` | The source's id. |
 | `SourceSlug` | The article's or network article's `Slug`, to open "Read full post" by its address. Only in this answer: `dbo.Bites` has no slug column, so the backend's Bite APIs find it through `SourcePostId`. `null` for posts, which have no slug. |
 | `SourceAuthorId` | The source's writer, for "Originally by". |
-| `SourceLinked` | `true` when the source's own row now carries this `BiteId` (its `BiteId` column, since 18 Dec: see "Feed card" below). `false` for a Bite written from scratch, or while that column is not added yet. |
+| `SourceLinked` | `true` when the source's own row now carries this `BiteId` (its `BiteId` column, and for an article also the `IsBite` / `Bites` fields the feed sends: see "Feed card" below). `false` for a Bite written from scratch, or while that column is not added yet. |
 
 **Keep `BiteId`**: the card needs it for Delete.
 
@@ -226,8 +226,9 @@ X-Bonc-Token: <member token>
 
 It deletes the way the backend does: the Bite is **hidden** (`IsDeleted = 1`, `DeletedAt`), not
 erased, and disappears from every feed. Only its **author** may delete it, or a member with
-the `Admin` or `SuperAdmin` role. In the same transaction the source's `BiteId` column moves to
-its newest remaining live Bite, or back to `NULL` when none is left.
+the `Admin` or `SuperAdmin` role. In the same transaction the source's `BiteId` column (and an
+article's `IsBite` / `Bites`) move to its newest remaining live Bite, or back to `NULL` (`IsBite`
+false) when none is left.
 
 | Status | Message | |
 |---|---|---|
@@ -286,45 +287,41 @@ so once it is posted, `GET /api/bites/{BiteId}` finds it.
 
 ### Feed card: "View BONC Bite" or "Make a Bite"
 
-**Read it with the post (since 18 Dec).** `dbo.Articles`, `dbo.NetworkArticles` and `dbo.Posts`
-each have a `BiteId` column: the newest live Bite made from that row, or
-`NULL`. The feed query that loads the posts already has it, so it costs no extra call:
+**Read it from the feed the site already loads.** The backend's feed
+(`/api/commonService/getAllPostsAndArticles`) sends every article and network article with two
+fields this service fills in (since 18 Dec):
 
-- `BiteId` is set → **"⚡ View BONC Bite"**, which opens `GET /api/bites/{BiteId}`;
-- `BiteId` is `NULL` → **"⚡ Make a Bite"**.
+| Field on `Article` | Value |
+|---|---|
+| `IsBite` | `true` while the article has a live Bite |
+| `Bites` | that Bite's `BiteId` (the newest one, lower case), or `null` |
 
-This service keeps the column right: a save sets it and a delete moves it to the next newest
-Bite or back to `NULL`, each in the same transaction as the Bite. Nothing else should write it.
-It does not change when a member is deactivated, so the Bite API should still hide Bites of
-members who are not active (as `GET /api/bites` does). The column is added by
-[db/bite_source_link.sql](../db/bite_source_link.sql), which also fills it for earlier Bites.
+For each article card:
+- `Article.IsBite` is `true` → **"⚡ View BONC Bite"**, which opens `GET /api/bites/{Article.Bites}`;
+- otherwise → **"⚡ Make a Bite"**.
 
-**Or ask this service.** Without the column (or for the read time and how many Bites a post
-has), one call per page of the feed tells which posts already have a Bite:
+After a member posts a Bite, switch that card to "View" straight away with the `BiteId` the save
+returned; the next feed load has it anyway.
 
-```http
-POST /v1/bite/lookup
-Content-Type: application/json
+This service keeps them right, in the same transaction as the Bite: a save sets them, and a
+delete moves them to the article's next newest Bite, or back to `IsBite = false`,
+`Bites = null`. (They belong to an earlier Bite feature, which kept its generated Bite in
+`Bites` as JSON, `{"Headline": …}`: 19 articles on Staging, none on Prod on 18 Dec. Such a value
+is never overwritten or cleared, and `BiteStatus` / `BiteError` are left alone. So the site
+should treat `Bites` as a BiteId only when it is one: a GUID.) They do not change when a member is deactivated: if `GET /api/bites/{id}` says the
+Bite is not found, show "Make a Bite".
 
-{ "SourcePostIds": ["<id of post 1>", "<id of post 2>", "…up to 50"] }
-```
+Underneath, `dbo.Articles`, `dbo.NetworkArticles` and `dbo.Posts` also have a `BiteId` column with
+the same value, kept the same way ([db/bite_source_link.sql](../db/bite_source_link.sql)); the
+feed does not send it. [db/bite_feed_flag.sql](../db/bite_feed_flag.sql) lets this service write
+`IsBite` / `Bites` and fills them for earlier Bites.
 
-```json
-{ "Success": true, "Message": "1 of 2 have a Bite.",
-  "Data": { "Bites": [ { "SourcePostId": "71c4f934-…", "BiteId": "413b2155-…",
-                         "SourceType": "NetworkArticle", "Title": "…", "ReadTimeSec": 25,
-                         "BitesCount": 3, "CreatedAt": "2026-12-16T13:05:36Z" } ] } }
-```
+**Quick BONC posts:** the feed's `Post` object has no such field, so a post's card can't tell yet.
+Its `dbo.Posts.BiteId` is kept; the feed would have to send it.
 
-For each card on the page:
-- **its id is in `Data.Bites`** → show **"⚡ View BONC Bite · {ReadTimeSec}s read"**; on tap, open
-  `BiteId` with the backend's `GET /api/bites/{BiteId}`;
-- **its id is not in the list** → show **"⚡ Make a Bite"**.
-
-Only ids with a Bite come back. Each has its newest live Bite (`BitesCount`: how many it has);
-deleted Bites and Bites of members no longer active are left out. No member token needed. For
-one card: `GET /v1/bite/lookup?sourcePostIds=<id>`. After a Bite is posted, show "View" on that
-card straight away with the `BiteId` the save returned; no new lookup is needed.
+**The Bite must be saved with `SourcePostId`** (the article's id; `BitePost` from
+`/v1/bite/draft` carries it when the draft was made with `ContentId`). A Bite saved without it
+is not linked to any article and its card keeps showing "Make a Bite".
 
 **Editing a posted Bite:** BONC has no edit. To change one, post the new version
 (`/v1/bite/draft/save`), then delete the old one (`DELETE /v1/bite/draft/save/{oldBiteId}`).
@@ -398,3 +395,5 @@ It cannot read members' other data or erase rows. Run it once per database (Stag
 Then [db/bite_source_link.sql](../db/bite_source_link.sql), once per database too: it adds the
 `BiteId` column to the three source tables, lets the login write only that column, and fills it
 for Bites made earlier.
+Then [db/bite_feed_flag.sql](../db/bite_feed_flag.sql): it lets the login write the articles'
+`IsBite` / `Bites` and fills them from `BiteId`.

@@ -229,9 +229,16 @@ VALUES (@bite, @author, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, @src, @srcTy
 {tags_write}
 IF @srcTable IS NOT NULL AND {can_link}
 BEGIN
-    DECLARE @link nvarchar(300) = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET BiteId = @b WHERE Id = @s;';
+    DECLARE @link nvarchar(500) = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET BiteId = @b WHERE Id = @s;';
     EXEC sp_executesql @link, N'@b uniqueidentifier, @s uniqueidentifier', @bite, @src;
     SET @linked = 1;
+    IF {can_flag}
+    BEGIN
+        -- not where Bites holds the old feature's generated Bite (JSON); IsBite is never read
+        SET @link = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET IsBite = 1, Bites = LOWER(CONVERT(nvarchar(36), @b))'
+            + N' WHERE Id = @s AND (Bites IS NULL OR TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL);';
+        EXEC sp_executesql @link, N'@b uniqueidentifier, @s uniqueidentifier', @bite, @src;
+    END
 END
 {finish};
 SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug, @linked FROM @created;
@@ -252,7 +259,7 @@ SELECT MIN(x.Id), 'bite', @bite FROM dbo.Hashtags x JOIN @tags t ON x.Name = t.N
 _DELETE_SQL = """
 SET NOCOUNT ON; SET XACT_ABORT ON;
 DECLARE @bite uniqueidentifier = %s, @member uniqueidentifier = %s, @admin bit = %s, @owner uniqueidentifier;
-DECLARE @src uniqueidentifier, @next uniqueidentifier, @srcTable sysname, @link nvarchar(300);
+DECLARE @src uniqueidentifier, @next uniqueidentifier, @srcTable sysname, @link nvarchar(500);
 SELECT @owner = AuthorId, @src = SourcePostId FROM dbo.Bites WHERE BiteId = @bite AND IsDeleted = 0;
 IF @owner IS NULL THROW 50003, 'bite_not_found', 1;
 IF @owner <> @member AND @admin = 0 THROW 50004, 'not_the_author', 1;
@@ -275,6 +282,14 @@ BEGIN
             -- only where it still points at this Bite; ids are unique across the four tables
             SET @link = N'UPDATE dbo.' + QUOTENAME(@srcTable) + N' SET BiteId = @n WHERE Id = @s AND BiteId = @b;';
             EXEC sp_executesql @link, N'@n uniqueidentifier, @s uniqueidentifier, @b uniqueidentifier', @next, @src, @bite;
+            IF {can_flag}
+            BEGIN
+                -- only where Bites still names this Bite (never the old feature's JSON)
+                SET @link = N'UPDATE dbo.' + QUOTENAME(@srcTable)
+                    + N' SET IsBite = CASE WHEN @n IS NULL THEN 0 ELSE 1 END, Bites = LOWER(CONVERT(nvarchar(36), @n))'
+                    + N' WHERE Id = @s AND TRY_CONVERT(uniqueidentifier, Bites) = @b;';
+                EXEC sp_executesql @link, N'@n uniqueidentifier, @s uniqueidentifier, @b uniqueidentifier', @next, @src, @bite;
+            END
         END
     END
 END
@@ -282,31 +297,28 @@ COMMIT TRANSACTION;
 SELECT 1;
 """
 # The source's own row carries the BiteId of its newest live Bite (Articles, NetworkArticles,
-# Posts .BiteId; GroupPosts has none) - asked for by the site team, 18 Dec), so a feed reads it with the post and
-# needs no lookup. Written only where the column exists and this login may write it
-# (db/bite_source_link.sql adds both), so the service runs before and after that script alike.
-# The column has to be named in dynamic SQL: a batch naming a missing column fails to compile.
+# Posts .BiteId; GroupPosts has none - asked for by the site team, 18 Dec). Written only where the
+# column exists and this login may write it (db/bite_source_link.sql adds both), so the service
+# runs before and after that script alike. The column has to be named in dynamic SQL: a batch
+# naming a missing column fails to compile.
+#
+# The backend's feed does not send that new column, but it does send each article's old
+# IsBite / Bites fields (from an earlier Bite feature, unused: false/NULL on every article on
+# 18 Dec). So on Articles and NetworkArticles the same update also sets IsBite = 1 and
+# Bites = the BiteId (lower case), and a delete moves or clears them: the site shows
+# "View BONC Bite" from the feed it already loads (db/bite_feed_flag.sql grants and backfills).
+# Posts have no such fields. BiteStatus / BiteError are left alone, and so is a Bites value that
+# is not empty and not a BiteId: the old feature stored its generated Bite there as JSON
+# ({"Headline": ...}; 19 such articles on Staging, none on Prod, 18 Dec).
 _CAN_LINK = ("COL_LENGTH(N'dbo.' + @srcTable, N'BiteId') IS NOT NULL"
              " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'UPDATE', N'BiteId', N'COLUMN') = 1"
              " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'SELECT', N'BiteId', N'COLUMN') = 1")
-_DELETE_SQL = _DELETE_SQL.replace("{can_link}", _CAN_LINK)
-
-# Which posts already have a Bite (POST /v1/bite/lookup): per source, its newest live Bite and how
-# many live Bites it has. Deleted Bites and Bites of members who are not active are left out, so
-# the site never offers a Bite the backend would hide. {ids} is one %s per source id.
-_LOOKUP_SQL = """
-SET NOCOUNT ON;
-SELECT x.SourcePostId, x.BiteId, x.SourceType, x.Title, x.Summary, x.CreatedAt, x.Live
-FROM (SELECT b.SourcePostId, b.BiteId, b.SourceType, b.Title, b.Summary, b.CreatedAt,
-             ROW_NUMBER() OVER (PARTITION BY b.SourcePostId ORDER BY b.CreatedAt DESC) AS Rn,
-             COUNT(*) OVER (PARTITION BY b.SourcePostId) AS Live
-      FROM dbo.Bites b
-      JOIN dbo.BoncUser u ON u.UserRowId = b.AuthorId
-      WHERE b.SourcePostId IN ({ids}) AND b.IsDeleted = 0
-        AND ISNULL(u.IsActive, 1) = 1 AND ISNULL(u.IsDeleted, 0) = 0) x
-WHERE x.Rn = 1;
-"""
-LOOKUP_MAX = 50   # source ids per lookup: one page of the feed
+_CAN_FLAG = ("COL_LENGTH(N'dbo.' + @srcTable, N'IsBite') IS NOT NULL"
+             " AND COL_LENGTH(N'dbo.' + @srcTable, N'Bites') IS NOT NULL"
+             " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'UPDATE', N'IsBite', N'COLUMN') = 1"
+             " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'UPDATE', N'Bites', N'COLUMN') = 1"
+             " AND HAS_PERMS_BY_NAME(N'dbo.' + @srcTable, N'OBJECT', N'SELECT', N'Bites', N'COLUMN') = 1")
+_DELETE_SQL = _DELETE_SQL.replace("{can_link}", _CAN_LINK).replace("{can_flag}", _CAN_FLAG)
 
 # The batches' own refusals (THROW 5000x) -> (HTTP status, the backend's message, field).
 _REFUSALS = {
@@ -421,27 +433,11 @@ class BiteStore:
                         raise
                     log.info("bite store: the kept connection failed (%s); reconnecting", type(e).__name__)
 
-    def lookup(self, source_ids: list[str]) -> list[dict]:
-        """For each source post or article id that has a live Bite: its newest one. Ids without
-        one are left out. `source_ids` are lower-case GUID strings, at most LOOKUP_MAX."""
-        if not source_ids:
-            return []
-        rows = self._run(_LOOKUP_SQL.format(ids=", ".join(["%s"] * len(source_ids))),
-                         tuple(source_ids), all_rows=True) or []
-        found = []
-        for source, bite, kind, title, summary, created, live in rows:
-            found.append({
-                "SourcePostId": str(source).lower(), "BiteId": str(bite).lower(), "SourceType": kind,
-                "Title": title, "Summary": summary,
-                "CreatedAt": created.isoformat() + "Z" if hasattr(created, "isoformat") else str(created),
-                "BitesCount": int(live),
-            })
-        return found
-
     def delete(self, member_id: str, bite_id: str, *, admin: bool = False) -> None:
         """Delete a Bite the way the backend does: it is hidden (IsDeleted = 1, DeletedAt = now),
         not removed; its hashtag links and counts stay. Only its author may, or an admin. The
-        source's BiteId moves to its newest remaining live Bite, or back to NULL.
+        source's BiteId (and an article's IsBite / Bites) move to its newest remaining live Bite,
+        or back to NULL (IsBite 0).
         Raises SaveRefused: 404 bite_not_found (unknown or already deleted), 403 not_the_author."""
         self._run(_DELETE_SQL, (bite_id, member_id, 1 if admin else 0))
         log.info("bite %s deleted by %s%s", bite_id, member_id, " (admin)" if admin else "")
@@ -455,7 +451,7 @@ class BiteStore:
         tags_insert = ("INSERT INTO @tags (Name) VALUES " + ", ".join(["(%s)"] * len(row.hashtags)) + ";"
                        if row.hashtags else "")
         sql = _SAVE_SQL.format(tags_insert=tags_insert, tags_write=_TAGS_WRITE if row.hashtags else "",
-                               can_link=_CAN_LINK, finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
+                               can_link=_CAN_LINK, can_flag=_CAN_FLAG, finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
         params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
                   key_points, row.image_url, row.background, row.font, row.location)
