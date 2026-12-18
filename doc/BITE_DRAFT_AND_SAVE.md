@@ -287,36 +287,50 @@ so once it is posted, `GET /api/bites/{BiteId}` finds it.
 
 ### Feed card: "View BONC Bite" or "Make a Bite"
 
-**Read it from the feed the site already loads.** The backend's feed
-(`/api/commonService/getAllPostsAndArticles`) sends every article and network article with two
+**Read it from the backend's article lists.** Every article and network article carries two
 fields this service fills in (since 18 Dec):
 
-| Field on `Article` | Value |
+| Field on the article | Value |
 |---|---|
 | `IsBite` | `true` while the article has a live Bite |
-| `Bites` | that Bite's `BiteId` (the newest one, lower case), or `null` |
+| `Bites` | `{"BiteId": "<id>"}`: its newest Bite, or `null` |
+
+Which backend endpoints send them (checked 18 Dec):
+
+| Endpoint | `IsBite` / `Bites` |
+|---|---|
+| `GET /api/Article/GetAllArticles` | ✅ sent as stored |
+| `GET /api/NetworkArticle/GetAll` | ✅ sent as stored |
+| `GET /api/commonService/getAllPostsAndArticles` (mixed feed) | ❌ always `false` / `null` |
+| `GET /api/NetworkArticle/GetArticle/{slug}` (detail) | ❌ always `false` / `null` |
 
 For each article card:
-- `Article.IsBite` is `true` → **"⚡ View BONC Bite"**, which opens `GET /api/bites/{Article.Bites}`;
+- `IsBite` is `true` **and** `Bites.BiteId` is set → **"⚡ View BONC Bite"**, which opens
+  `GET /api/bites/{Bites.BiteId}`;
 - otherwise → **"⚡ Make a Bite"**.
 
+```js
+const biteId = article.IsBite && article.Bites && article.Bites.BiteId;
+biteId ? showViewBite(biteId) : showMakeBite();
+```
+
 After a member posts a Bite, switch that card to "View" straight away with the `BiteId` the save
-returned; the next feed load has it anyway.
+returned; the next load has it anyway.
 
 This service keeps them right, in the same transaction as the Bite: a save sets them, and a
 delete moves them to the article's next newest Bite, or back to `IsBite = false`,
 `Bites = null`. (They belong to an earlier Bite feature, which kept its generated Bite in
-`Bites` as JSON, `{"Headline": …}`: 19 articles on Staging, none on Prod on 18 Dec. Such a value
-is never overwritten or cleared, and `BiteStatus` / `BiteError` are left alone. So the site
-should treat `Bites` as a BiteId only when it is one: a GUID.) They do not change when a member is deactivated: if `GET /api/bites/{id}` says the
-Bite is not found, show "Make a Bite".
+`Bites` as `{"Headline": …, "Summary": …}`: 19 articles on Staging, none on Prod on 18 Dec.
+Such a value is never overwritten or cleared, and `BiteStatus` / `BiteError` are left alone;
+it has no `BiteId`, so the rule above shows "Make a Bite" for it.) They do not change when a
+member is deactivated: if `GET /api/bites/{id}` says the Bite is not found, show "Make a Bite".
 
 Underneath, `dbo.Articles`, `dbo.NetworkArticles` and `dbo.Posts` also have a `BiteId` column with
-the same value, kept the same way ([db/bite_source_link.sql](../db/bite_source_link.sql)); the
-feed does not send it. [db/bite_feed_flag.sql](../db/bite_feed_flag.sql) lets this service write
-`IsBite` / `Bites` and fills them for earlier Bites.
+the same Bite, kept the same way ([db/bite_source_link.sql](../db/bite_source_link.sql)); the
+backend does not send it. [db/bite_feed_flag.sql](../db/bite_feed_flag.sql) lets this service
+write `IsBite` / `Bites` and fills them for earlier Bites.
 
-**Quick BONC posts:** the feed's `Post` object has no such field, so a post's card can't tell yet.
+**Quick BONC posts:** the backend's `Post` object has no such field, so a post's card can't tell yet.
 Its `dbo.Posts.BiteId` is kept; the feed would have to send it.
 
 **The Bite must be saved with `SourcePostId`** (the article's id; `BitePost` from

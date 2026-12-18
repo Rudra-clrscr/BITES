@@ -1,13 +1,15 @@
 -- "View BONC Bite" from the feed the site already loads (18 Dec 2026).
 --
--- The backend's feed (/api/commonService/getAllPostsAndArticles) does not send the new BiteId
--- column, but it does send each article's old IsBite / Bites fields (from an earlier Bite
--- feature; false/NULL on every article on 18 Dec). The Bite service now keeps them in step with
--- BiteId on Articles and NetworkArticles:
---   IsBite = 1 and Bites = the BiteId (lower case) while the article has a live Bite,
+-- The backend's article lists do not send the new BiteId column, but they do send each
+-- article's old IsBite / Bites fields (from an earlier Bite feature). The Bite service now keeps
+-- them in step with BiteId on Articles and NetworkArticles:
+--   IsBite = 1 and Bites = {"BiteId":"<id>"} while the article has a live Bite,
 --   IsBite = 0 and Bites = NULL once its last Bite is deleted.
--- The site: Article.IsBite -> "View BONC Bite", opening GET /api/bites/{Article.Bites};
--- otherwise "Make a Bite". Posts have no such fields. BiteStatus / BiteError are not touched.
+-- The site: Article.IsBite and Article.Bites.BiteId -> "View BONC Bite", opening
+-- GET /api/bites/{Article.Bites.BiteId}; otherwise "Make a Bite". Sent by the backend's article
+-- lists (/api/Article/GetAllArticles, /api/NetworkArticle/GetAll); its mixed feed
+-- (/api/commonService/getAllPostsAndArticles) and slug detail always send false/null.
+-- Posts have no such fields. BiteStatus / BiteError are not touched.
 --
 -- Needs db/bite_source_link.sql first (the BiteId column). Run as an admin in SSMS, once in
 -- EACH database (Staging, then Prod). Safe to run twice.
@@ -40,20 +42,24 @@ EXEC (N'GRANT SELECT ON dbo.NetworkArticles (Bites) TO '         + @who);
 SELECT @who AS GrantedTo;
 GO
 
--- 3. Articles that already have a Bite (not where Bites holds an old generated Bite)
-UPDATE dbo.Articles        SET IsBite = 1, Bites = LOWER(CONVERT(nvarchar(36), BiteId))
-WHERE BiteId IS NOT NULL AND (Bites IS NULL OR TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL);
-UPDATE dbo.NetworkArticles SET IsBite = 1, Bites = LOWER(CONVERT(nvarchar(36), BiteId))
-WHERE BiteId IS NOT NULL AND (Bites IS NULL OR TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL);
+-- 3. Articles that already have a Bite: Bites = {"BiteId":"<id>"} (JSON, as the backend sends
+--    Bites on; a bare id written earlier on 18 Dec is replaced). Not where Bites holds an old
+--    generated Bite ({"Headline": ...}).
+UPDATE dbo.Articles        SET IsBite = 1, Bites = N'{"BiteId":"' + LOWER(CONVERT(nvarchar(36), BiteId)) + N'"}'
+WHERE BiteId IS NOT NULL AND (Bites IS NULL OR TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL
+      OR CASE WHEN ISJSON(Bites) = 1 THEN JSON_VALUE(Bites, '$.BiteId') END IS NOT NULL);
+UPDATE dbo.NetworkArticles SET IsBite = 1, Bites = N'{"BiteId":"' + LOWER(CONVERT(nvarchar(36), BiteId)) + N'"}'
+WHERE BiteId IS NOT NULL AND (Bites IS NULL OR TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL
+      OR CASE WHEN ISJSON(Bites) = 1 THEN JSON_VALUE(Bites, '$.BiteId') END IS NOT NULL);
 GO
 
 -- 4. Check: every row with a Bite, IsBite = 1 and Bites = its BiteId (InStep = 1, except rows
 --    whose Bites holds an old generated Bite, which are left as they were)
 SELECT 'Articles' AS TableName, Id, BiteId, IsBite, Bites,
-       CASE WHEN IsBite = 1 AND Bites = LOWER(CONVERT(nvarchar(36), BiteId)) THEN 1 ELSE 0 END AS InStep
+       CASE WHEN IsBite = 1 AND Bites = N'{"BiteId":"' + LOWER(CONVERT(nvarchar(36), BiteId)) + N'"}' THEN 1 ELSE 0 END AS InStep
 FROM dbo.Articles WHERE BiteId IS NOT NULL OR IsBite = 1
 UNION ALL
 SELECT 'NetworkArticles', Id, BiteId, IsBite, Bites,
-       CASE WHEN IsBite = 1 AND Bites = LOWER(CONVERT(nvarchar(36), BiteId)) THEN 1 ELSE 0 END
+       CASE WHEN IsBite = 1 AND Bites = N'{"BiteId":"' + LOWER(CONVERT(nvarchar(36), BiteId)) + N'"}' THEN 1 ELSE 0 END
 FROM dbo.NetworkArticles WHERE BiteId IS NOT NULL OR IsBite = 1;
 GO

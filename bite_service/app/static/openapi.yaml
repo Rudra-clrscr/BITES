@@ -432,8 +432,8 @@ paths:
         `SourceType` is stored as the source really is: `Article`, `NetworkArticle` or `Quick BONC`.
         The answer also has `SourceSlug`: the article's or network article's `Slug` (null for posts).
         In the same transaction the source's own row gets this `BiteId` (`Articles`, `NetworkArticles`,
-        `Posts` column `BiteId`); on an article also `IsBite = 1` and `Bites` = this `BiteId`, the
-        fields the backend's feed already sends, so the card shows "View BONC Bite" with no extra call.
+        `Posts` column `BiteId`); on an article also `IsBite = 1` and `Bites = {"BiteId": "<id>"}`, the
+        fields the backend's article lists already send, so the card shows "View BONC Bite" with no extra call.
         `SourceLinked` says whether it did (false with no source, or before that column is added).
         Deleting the Bite moves them to the source's newest remaining Bite, or clears them.
 

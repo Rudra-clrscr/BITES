@@ -24,12 +24,23 @@ def jwt(user=AUTHOR):
     return f"{part({'alg': 'HS256'})}.{part({'UserRowId': user})}.sig"
 
 
-def _is_guid(text):
+def _flag(bite_id):
+    """An article's Bites as the service writes it."""
+    return '{"BiteId":"' + bite_id.lower() + '"}'
+
+
+def _named(text):
+    """The BiteId a Bites value names (JSON, or a bare id from before 18 Dec's JSON form), or None."""
+    if text is None:
+        return None
     try:
-        uuid.UUID(text)
-        return True
+        return str(uuid.UUID(json.loads(text)["BiteId"]))
+    except (ValueError, KeyError, TypeError):
+        pass
+    try:
+        return str(uuid.UUID(text))
     except ValueError:
-        return False
+        return None
 
 
 # ------------------------------------------------------------------ a stand-in for SQL Server
@@ -93,8 +104,8 @@ class FakeCursor:
                 live = [b["BiteId"] for b in db.bites if b["SourcePostId"] == src and not b.get("IsDeleted")
                         and db.members.get(b["AuthorId"], (False, True)) == (True, False)]
                 db.links[src] = live[-1] if live else None
-                if db.flag_columns and db.flags.get(src, (0, None))[1] == bite_id.lower():
-                    db.flags[src] = (1, db.links[src].lower()) if db.links[src] else (0, None)
+                if db.flag_columns and _named(db.flags.get(src, (0, None))[1]) == bite_id.lower():
+                    db.flags[src] = (1, _flag(db.links[src])) if db.links[src] else (0, None)
             self.rows = [(1,)]
             return
         assert "DECLARE @bite" in sql and "XACT_ABORT ON" in sql
@@ -119,7 +130,7 @@ class FakeCursor:
             if src_type is None:
                 raise RuntimeError("(50002, b'source_not_found')")
         assert "QUOTENAME(@srcTable) + N' SET BiteId = @b WHERE Id = @s;'" in sql and "HAS_PERMS_BY_NAME" in sql
-        assert "TRY_CONVERT(uniqueidentifier, Bites) IS NOT NULL" in sql and "N'IsBite'" in sql
+        assert "JSON_VALUE(Bites, ''$.BiteId'')" in sql and "N'{\"BiteId\":\"'" in sql and "N'IsBite'" in sql
         assert "ELSE IsBite" not in sql   # the login may not read IsBite (only write it)
         linked = bool(src_type) and db.link_column
         if "ROLLBACK TRANSACTION" in sql:
@@ -128,8 +139,8 @@ class FakeCursor:
             if linked:
                 db.links[src] = bite
                 old = db.flags.get(src, (0, None))[1]
-                if db.flag_columns and src_type in ("Article", "NetworkArticle") and (old is None or _is_guid(old)):
-                    db.flags[src] = (1, bite.lower())
+                if db.flag_columns and src_type in ("Article", "NetworkArticle") and (old is None or _named(old)):
+                    db.flags[src] = (1, _flag(bite))
             db.bites.append({"BiteId": bite, "AuthorId": author, **values, "SourcePostId": src,
                              "SourceType": src_type, "SourceAuthorId": src_author, "SourceSlug": src_slug})
             for tag in tags:
@@ -426,14 +437,14 @@ def test_the_feeds_isbite_and_bites_follow_the_newest_bite(saving):
     db.link_column = True
     first = c.post("/v1/bite/draft/save", json={**BODY, "SourcePostId": ARTICLE.upper()},
                    headers={"X-Bonc-Token": jwt()}).get_json()["Data"]["BiteId"]
-    assert db.flags[ARTICLE] == (1, first.lower())
+    assert db.flags[ARTICLE] == (1, _flag(first))
     second = _saved(c)
-    assert db.flags[ARTICLE] == (1, second)
+    assert db.flags[ARTICLE] == (1, _flag(second))
     network = c.post("/v1/bite/draft/save", json={**BODY, "SourcePostId": NETWORK_ARTICLE},
                      headers={"X-Bonc-Token": jwt()}).get_json()["Data"]["BiteId"]
-    assert db.flags[NETWORK_ARTICLE] == (1, network)
+    assert db.flags[NETWORK_ARTICLE] == (1, _flag(network))
     assert c.delete(f"/v1/bite/draft/save/{second}", headers={"X-Bonc-Token": jwt()}).status_code == 200
-    assert db.flags[ARTICLE] == (1, first.lower())          # back to the older Bite
+    assert db.flags[ARTICLE] == (1, _flag(first))           # back to the older Bite
     assert c.delete(f"/v1/bite/draft/save/{first}", headers={"X-Bonc-Token": jwt()}).status_code == 200
     assert db.flags[ARTICLE] == (0, None)                   # none left: "Make a Bite"
 
@@ -448,6 +459,19 @@ def test_an_old_generated_bite_in_bites_is_left_alone(saving):
     assert db.links[ARTICLE] == bite and db.flags[ARTICLE] == old
     assert c.delete(f"/v1/bite/draft/save/{bite}", headers={"X-Bonc-Token": jwt()}).status_code == 200
     assert db.links[ARTICLE] is None and db.flags[ARTICLE] == old
+
+
+def test_a_bare_id_from_before_the_json_form_is_still_ours(saving):
+    """18 Dec's first form was the bare id: the next save or delete replaces it with the JSON."""
+    c, db, _ = saving
+    db.link_column = True
+    first = _saved(c)
+    db.flags[ARTICLE] = (1, first)                           # as written before the JSON form
+    second = _saved(c)
+    assert db.flags[ARTICLE] == (1, _flag(second))
+    db.flags[ARTICLE] = (1, second)
+    assert c.delete(f"/v1/bite/draft/save/{second}", headers={"X-Bonc-Token": jwt()}).status_code == 200
+    assert db.flags[ARTICLE] == (1, _flag(first))
 
 
 def test_the_lookup_endpoint_is_gone(saving):
