@@ -286,10 +286,12 @@ curl -s $BASE/v1/bite/languages
   shorter.
 - With `"Wait": true`, set your HTTP client's timeout above **12 minutes**. After that the
   service answers `504 timeout` with the `JobId`, and the job keeps running.
-- Jobs are kept in memory for **15 minutes** after they finish, and are lost on a restart. The
-  service stores nothing: storing Bites is the .NET server's job.
+- Jobs are kept in memory for **15 minutes** after they finish, and are lost on a restart. A
+  finished Bite is kept only when it is saved with `POST /v1/bite/draft/save`, the only way
+  Bites are written (the backend only reads them).
 - **Limits:**
   - Summary: 750 characters, headline: 80. Spaces are not counted; letters, digits,
     punctuation and emoji count 1 each.
   - Hashtags: up to 5, each up to 30 characters. They never count towards the 750.
-  - The .NET server must check these on every save of the author's edits.
+  - `POST /v1/bite/draft/save` checks the author's edited text on every save: `Summary` 750 by
+    this rule, `Title` 150, up to 30 hashtags of up to 100 characters.

@@ -413,8 +413,10 @@ paths:
       summary: Save the author's final Bite to the database
       description: |
         Writes the Bite straight into the BONC SQL Server database (`dbo.Bites`, and its
-        hashtags in `dbo.Hashtags` / `dbo.HashtagUsages`), in one transaction, the way the
-        backend's own `POST /api/bites` stores it. Call it when the author presses Post.
+        hashtags in `dbo.Hashtags` / `dbo.HashtagUsages`), in one transaction, with the rules of
+        the backend's `POST /api/bites` body. It is the only way Bites are written, for Bites from
+        `/v1/bite/summary` and `/v1/bite/draft` alike: the backend only reads them. Call it when
+        the author presses Post.
 
         **Who the author is** comes only from the member's BONC sign-in token (the `AuthToken`
         of `POST /api/userService/login`), checked with the BONC backend's `getUserDetail`.
