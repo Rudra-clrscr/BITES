@@ -4,11 +4,12 @@
 
 limits:
   max_chars: 750             # HARD limit on the summary. Nothing longer is ever returned.
-  target_chars: 700          # the top of the range the prompt asks for; the gap is the safety margin
-  min_chars: 550             # the bottom of that range. Small models undershoot a bare "at most N"
+  target_chars: 620          # the top of the range the prompt asks for; 130-char margin below
+                             # max_chars keeps brief_highlights from overshooting on CPU.
+  min_chars: 480             # the bottom of that range. Small models undershoot a bare "at most N"
                              # badly (300-500 measured with "at most 650"), so the prompt asks for
                              # min_chars-target_chars instead.
-  lengthen_below: 500        # a Bite shorter than this gets one "expand it" retry
+  lengthen_below: 450        # a Bite shorter than this gets one "expand it" retry
                              # (retries.lengthen) - but only while it is under half the
                              # article's length: a short article may not hold more to say.
   headline_max_chars: 80
@@ -20,8 +21,9 @@ limits:
                              # otherwise the cut falls back to a word boundary + ellipsis
 
 retries:
-  shorten: 1                 # extra attempts when the summary is over max_chars
-  lengthen: 1                # extra attempts when it is under limits.lengthen_below (0 = off). The
+  shorten: 0                 # 0 = let _fit() drop trailing bullets/sentences in <1 ms instead of
+                             # paying +35-65 s for a second LLM generation on CPU.
+  lengthen: 0                # extra attempts when it is under limits.lengthen_below (0 = off). The
                              # longer answer is kept only if it IS longer; else the first one.
   invalid_output: 1          # extra attempts when the output does not parse (rare with the grammar)
   language: 1                # extra attempts when the Bite came back in another script than its

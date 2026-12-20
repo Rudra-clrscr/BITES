@@ -322,8 +322,18 @@ class JobQueue:
             took = (job.finished or 0) - (job.started or 0)
             if outcome[0] == "succeeded":
                 self._avg_job_sec = 0.8 * self._avg_job_sec + 0.2 * took
-            log.info("job %s %s in %.1fs%s", job.id, outcome[0], took,
-                     f" ({outcome[2]['code']})" if outcome[0] != "succeeded" else "")
+                res = outcome[2].get("Result") or {}
+                timing = res.get("Timing") or {}
+                warn_codes = [w.get("Code") for w in (res.get("Warnings") or []) if isinstance(w, dict)]
+                log.info(
+                    "job %s succeeded in %.1fs attempts=%s format=%s advanced=%s chars=%s cut=%s "
+                    "prompt_tok=%s comp_tok=%s ttft_ms=%s warnings=%s",
+                    job.id, took, res.get("Attempts"), res.get("Format"), res.get("Advanced"),
+                    res.get("CharCount"), res.get("Cut"), timing.get("PromptTokens"),
+                    timing.get("CompletionTokens"), timing.get("TtftMs"), warn_codes,
+                )
+            else:
+                log.info("job %s %s in %.1fs (%s)", job.id, outcome[0], took, outcome[2]["code"])
 
     def _work(self) -> None:
         while True:
