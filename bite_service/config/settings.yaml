@@ -38,11 +38,10 @@ retries:
                              # figures or has a number that is not in the article. The new answer
                              # is kept only if it is better on those two counts.
 
-# Suggested hashtags in more languages: the Bite's key terms are translated into each of these
-# that is not the Bite's own language (one short model call after the Bite, ~2-5 s on a laptop),
-# and offered to the author as one-tap hashtags (Result.SuggestedHashtags). [] turns it off.
+# Suggested hashtags in more languages: off by default so Bites only return hashtags in their
+# own language with no extra model call. Add language codes (e.g. [en, hi]) to re-enable.
 suggest:
-  languages: [en, hi]
+  languages: []
 
 # Advanced Bite: an option on any format, for articles where the plain Bite came out "about"
 # the topic and left out the numbers. The model copies the facts first, then writes around them.

@@ -14,7 +14,7 @@ init_deploy_target
   || die "This is the production copy: it uses staging's model. Run model.sh in the staging clone (/opt/bonc-bite), then restart prod's API: sudo docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env restart bite-api"
 check_staging_ownership
 
-MODEL="$(env_get OLLAMA_MODEL qwen3.5:2b)"
+MODEL="$(env_get OLLAMA_MODEL qwen3.5:2b-q4_K_M)"
 BITE_MODEL="$(env_get BITE_MODEL bonc-bg-ai)"
 THREADS="$(env_get OLLAMA_NUM_THREAD 4)"   # 4: shares 8 vCPUs with BONC_Legal (deploy/.env.example)
 CTX="$(env_get OLLAMA_NUM_CTX 6144)"
