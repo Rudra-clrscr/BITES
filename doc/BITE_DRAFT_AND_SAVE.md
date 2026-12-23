@@ -213,9 +213,11 @@ feed:
 
 A save is all-or-nothing: the Bite and its hashtags are written in one transaction.
 
-**Not done by this service:** `@mentions`. `Mentions` / `MentionUserIds` are ignored, and no
-one gets a `TagMention` notification. The `@Handle` text stays in the `Summary`. The `Message`
-says so when mentions were sent.
+**@mentions** (since 23 Dec): send the mentioned members' ids as `MentionUserIds`. Each active
+member (not the author) is recorded the backend's way (`BiteGlanceMentions`) and gets a
+`TagMention` alert in the bell, "{Name} mentioned you in a Bite", in the same transaction as the
+Bite. The answer's `MentionsNotified` says how many. `Mentions` (handles) alone are not resolved:
+the `Message` says so. At most 20; an id that is not a GUID is refused (400).
 
 ### 3.3 `DELETE /v1/bite/draft/save/{biteId}`: delete a saved Bite
 

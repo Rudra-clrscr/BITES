@@ -14,7 +14,10 @@ section 6, and the Staging data read 2026-12-15):
 
 Everything is one transaction: a Bite is saved whole or not at all.
 
-What it does NOT do, unlike the backend: @mentions (BiteGlanceMentions) and their notifications.
+@mentions (MentionUserIds, since 23 Dec): each mentioned active member is recorded in
+BiteGlanceMentions and gets the backend's TagMention bell row ("{Name} mentioned you in a Bite"),
+in the same transaction - only once the login may (db/bite_alerts_bell.sql); before that they are
+skipped and the save goes on. `Mentions` (handles) are not resolved: send the ids.
 
 Deleting (BiteStore.delete) is the backend's soft delete: IsDeleted = 1 and DeletedAt, only by
 the author or an admin. Nothing else of a saved Bite is ever changed.
@@ -42,6 +45,7 @@ KEY_POINT_MAX = 100
 IMAGE_URL_MAX = 1000
 LOCATION_MAX = 200
 HASHTAGS_MAX = 30
+MENTIONS_MAX = 20   # MentionUserIds per Bite
 HASHTAG_MAX = 100
 TAGLINE_STYLES = ("sunny", "light", "dark", "brand")
 BACKGROUNDS = ("ocean", "sunset", "forest", "royal", "teal", "night")
@@ -121,6 +125,7 @@ class BiteRow:
     source_post_id: str | None = None
     source_type: str | None = None   # Article | Quick BONC | None: look in articles, then posts
     bite_id: str | None = None       # reserved by the create call (BitePost.BiteId); None: a new one
+    mention_ids: list[str] = field(default_factory=list)   # MentionUserIds, lower case, no repeats
 
 
 def parse(body: dict) -> BiteRow:
@@ -176,6 +181,16 @@ def parse(body: dict) -> BiteRow:
         raise SaveRefused(400, f"At most {HASHTAGS_MAX} hashtags.", "Hashtags")
 
     bite_id = _guid(body.get("BiteId"), "BiteId")
+    raw_mentions = body.get("MentionUserIds") or []
+    if not isinstance(raw_mentions, list):
+        raise SaveRefused(400, "MentionUserIds must be a list of member ids.", "MentionUserIds")
+    mention_ids: list[str] = []
+    for value in raw_mentions:
+        member = _guid(value, "MentionUserIds")
+        if member and member not in mention_ids:
+            mention_ids.append(member)
+    if len(mention_ids) > MENTIONS_MAX:
+        raise SaveRefused(400, f"At most {MENTIONS_MAX} mentions.", "MentionUserIds")
     source_id = _guid(body.get("SourcePostId"), "SourcePostId")
     source_type = None
     raw_type = _text(body, "SourceType")
@@ -188,7 +203,8 @@ def parse(body: dict) -> BiteRow:
                    tagline_x=x if tagline else None, tagline_y=y if tagline else None,
                    key_points=points, image_url=image, background=_choice(body, "Background", BACKGROUNDS),
                    font=_choice(body, "Font", FONTS), location=location, hashtags=tags,
-                   source_post_id=source_id, source_type=source_type, bite_id=bite_id)
+                   source_post_id=source_id, source_type=source_type, bite_id=bite_id,
+                   mention_ids=mention_ids)
 
 
 # One batch, one trip to the database: the checks, then the Bite and its hashtags in one
@@ -220,6 +236,9 @@ BEGIN
 END
 DECLARE @tags TABLE (Name nvarchar(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
 {tags_insert}
+DECLARE @mentioned TABLE (UserId uniqueidentifier NOT NULL PRIMARY KEY);
+{mentions_insert}
+DECLARE @notified int = 0;
 DECLARE @created TABLE (CreatedAt datetime2);
 BEGIN TRANSACTION;
 INSERT INTO dbo.Bites (BiteId, AuthorId, Title, Summary, Tagline, TaglineStyle, TaglineX, TaglineY, KeyPoints,
@@ -242,8 +261,35 @@ BEGIN
         EXEC sp_executesql @link, N'@j nvarchar(100), @s uniqueidentifier', @json, @src;
     END
 END
+{mentions_write}
 {finish};
-SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug, @linked FROM @created;
+SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug, @linked, @notified FROM @created;
+"""
+# @mentions: each active member named in MentionUserIds (not the author) is recorded the way the
+# backend does (BiteGlanceMentions, PostType 'bite') and gets its TagMention bell row. Only once
+# the login may (db/bite_alerts_bell.sql): before that it is skipped and the save goes on.
+_MENTIONS_WRITE = """
+IF HAS_PERMS_BY_NAME(N'dbo.BiteGlanceMentions', N'OBJECT', N'INSERT') = 1
+   AND HAS_PERMS_BY_NAME(N'dbo.Notifications', N'OBJECT', N'INSERT') = 1
+   AND HAS_PERMS_BY_NAME(N'dbo.BoncUser', N'OBJECT', N'SELECT', N'FirstName', N'COLUMN') = 1
+   AND HAS_PERMS_BY_NAME(N'dbo.BoncUser', N'OBJECT', N'SELECT', N'LastName', N'COLUMN') = 1
+BEGIN
+    DELETE m FROM @mentioned m
+    WHERE m.UserId = @author
+       OR NOT EXISTS (SELECT 1 FROM dbo.BoncUser u WHERE u.UserRowId = m.UserId
+                      AND ISNULL(u.IsActive, 1) = 1 AND ISNULL(u.IsDeleted, 0) = 0);
+    INSERT INTO dbo.BiteGlanceMentions (PostId, UserId, PostType, CreatedAt)
+    SELECT @bite, m.UserId, N'bite', SYSUTCDATETIME() FROM @mentioned m;
+    INSERT INTO dbo.Notifications (NotificationId, RecipientUserRowId, NotificationType, Category, ActorUserRowId,
+                                   EntityType, EntityId, Title, Body, IsEmailSent, IsRead, CreatedAt)
+    SELECT NEWID(), m.UserId, N'TagMention', N'Composite', @author, N'Bite', @bite,
+           LEFT(a.Name + N' mentioned you in a Bite', 500), LEFT(b.Title, 2000), 0, 0, SYSUTCDATETIME()
+    FROM @mentioned m
+    CROSS JOIN (SELECT COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(FirstName, N' ', LastName))), N''), N'Someone') AS Name
+                FROM dbo.BoncUser WHERE UserRowId = @author) a
+    CROSS JOIN (SELECT Title FROM dbo.Bites WHERE BiteId = @bite) b;
+    SET @notified = @@ROWCOUNT;
+END
 """
 # A tag already in dbo.Hashtags (the oldest row of that name, as there is no unique index) is
 # counted once more; a new one is added with 1. Range locks keep two saves from adding it twice.
@@ -462,12 +508,16 @@ class BiteStore:
         key_points = json.dumps(row.key_points, ensure_ascii=False) if row.key_points else None
         tags_insert = ("INSERT INTO @tags (Name) VALUES " + ", ".join(["(%s)"] * len(row.hashtags)) + ";"
                        if row.hashtags else "")
+        mentions_insert = ("INSERT INTO @mentioned (UserId) VALUES " + ", ".join(["(%s)"] * len(row.mention_ids)) + ";"
+                           if row.mention_ids else "")
         sql = _SAVE_SQL.format(tags_insert=tags_insert, tags_write=_TAGS_WRITE if row.hashtags else "",
+                               mentions_insert=mentions_insert,
+                               mentions_write=_MENTIONS_WRITE if row.mention_ids else "",
                                can_link=_CAN_LINK, can_flag=_CAN_FLAG, our_id=_OUR_ID, finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
-        params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags,
+        params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags, *row.mention_ids,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
                   key_points, row.image_url, row.background, row.font, row.location)
-        created, source_type, source_author, source_slug, linked = self._run(
+        created, source_type, source_author, source_slug, linked, notified = self._run(
             sql, params, before=lambda cur: self._check_widths(cur, row, key_points))
         log.info("bite %s %s for member %s (%d hashtags)", bite_id, "checked (dry run)" if dry_run else "saved",
                  author_id, len(row.hashtags))
@@ -480,7 +530,7 @@ class BiteStore:
             "Location": row.location, "Hashtags": sorted(row.hashtags), "SourcePostId": row.source_post_id,
             "SourceType": source_type, "SourceSlug": source_slug, "SourceLinked": bool(linked),
             "SourceAuthorId": str(source_author).lower() if source_author else None,
-            "AuthorId": author_id,
+            "AuthorId": author_id, "MentionsNotified": int(notified or 0),
             "CreatedAt": created.isoformat() + "Z" if hasattr(created, "isoformat") else str(created),
             "Views": 0, "Likes": 0, "CommentsCount": 0, "RepostsCount": 0,
             "IsLiked": False, "IsSaved": False, "IsReposted": False, "IsMine": True,

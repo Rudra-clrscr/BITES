@@ -112,3 +112,11 @@ read_time:
   minimum_sec: 5
 
 prompt_file: config/prompts/bite_summary.yaml
+
+# Bite alerts in the BONC notification bell (app/bite_alerts.py): likes, comment likes and
+# 50/100/500/1k-viewer milestones, which the backend does not send. Off unless switched on;
+# BITE_ALERTS=1 / 0 in deploy/.env overrides `enabled`. Needs the database settings.
+alerts:
+  enabled: false
+  interval_sec: 15
+  catch_up_min: 10

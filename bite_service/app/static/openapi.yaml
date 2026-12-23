@@ -437,8 +437,10 @@ paths:
         `SourceLinked` says whether it did (false with no source, or before that column is added).
         Deleting the Bite moves them to the source's newest remaining Bite, or clears them.
 
-        **Not done here:** @mentions and their notifications (`Mentions`, `MentionUserIds` are
-        ignored). Off (`503 db_not_configured`) until `BITE_DB_*` and `BONC_BACKEND_URL` are set.
+        **@mentions:** `MentionUserIds` (member ids, at most 20). Each active member but the author
+        is recorded (`BiteGlanceMentions`) and gets a `TagMention` bell alert, "{Name} mentioned you
+        in a Bite"; `MentionsNotified` in the answer says how many. `Mentions` (handles) alone are
+        not resolved. Off (`503 db_not_configured`) until `BITE_DB_*` and `BONC_BACKEND_URL` are set.
       operationId: saveBite
       parameters:
         - name: X-Bonc-Token
@@ -480,7 +482,7 @@ paths:
               SourceType: Article
       responses:
         "200":
-          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `SourceLinked`, `CreatedAt`, counters 0, `IsMine: true`)."
+          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `SourceLinked`, `MentionsNotified`, `CreatedAt`, counters 0, `IsMine: true`)."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Envelope"}

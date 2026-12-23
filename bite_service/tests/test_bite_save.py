@@ -60,6 +60,9 @@ class FakeDb:
         self.links = {}            # source id -> BiteId in that column
         self.flag_columns = True   # an article's old IsBite / Bites, which the backend's feed sends
         self.flags = {}            # article id -> (IsBite, Bites)
+        self.can_mention = True    # the login's rights for BiteGlanceMentions / Notifications
+        self.mentions = []         # (BiteId, member) rows of BiteGlanceMentions
+        self.bell = []             # TagMention rows of Notifications
 
     def connect(self):
         return FakeConn(self)
@@ -109,9 +112,13 @@ class FakeCursor:
             self.rows = [(1,)]
             return
         assert "DECLARE @bite" in sql and "XACT_ABORT ON" in sql
-        n_tags = sql.count("(%s)") if "INSERT INTO @tags" in sql else 0
+        tags_line = next((l for l in sql.splitlines() if l.startswith("INSERT INTO @tags")), "")
+        mentions_line = next((l for l in sql.splitlines() if l.startswith("INSERT INTO @mentioned")), "")
+        n_tags, n_mentions = tags_line.count("(%s)"), mentions_line.count("(%s)")
         bite, author, src, kind = params[:4]
         tags = list(params[4:4 + n_tags])
+        mentioned = list(params[4 + n_tags:4 + n_tags + n_mentions])
+        params = params[:4 + n_tags] + params[4 + n_tags + n_mentions:]
         cols = ("Title", "Summary", "Tagline", "TaglineStyle", "TaglineX", "TaglineY", "KeyPoints",
                 "ImageUrl", "Background", "Font", "Location")
         values = dict(zip(cols, params[4 + n_tags:]))
@@ -151,7 +158,17 @@ class FakeCursor:
                     found = [max(db.hashtags) + 1]
                     db.hashtags[found[0]] = {"Name": tag, "UsageCount": 1}
                 db.usages.append((min(found), "bite", bite))
-        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug, int(linked))]
+        notified = 0
+        if mentioned:
+            assert "N'TagMention'" in sql and "INSERT INTO dbo.BiteGlanceMentions" in sql
+            if db.can_mention:
+                real = [m for m in mentioned if m != author and db.members.get(m, (False, True)) == (True, False)]
+                notified = len(real)
+                if "ROLLBACK TRANSACTION" not in sql:
+                    db.mentions += [(bite, m) for m in real]
+                    db.bell += [{"Recipient": m, "Type": "TagMention", "Actor": author, "EntityId": bite,
+                                 "Body": values["Title"]} for m in real]
+        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug, int(linked), notified)]
 
     def fetchone(self):
         return self.rows.pop(0) if self.rows else None
@@ -313,6 +330,51 @@ def test_dry_run_keeps_nothing():
     store = BiteStore(DbSettings(server="db", database="x", user="u"), connect=db.connect)
     saved = store.save(AUTHOR, parse(BODY), dry_run=True)
     assert saved["SourceAuthorId"] == ARTICLE_WRITER and db.bites == [] and db.dry_runs == 1
+
+
+MEMBER_B = "5a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+MEMBER_GONE = "6b2e3d4c-5f60-4b7c-9d8e-0f1a2b3c4d5e"
+
+
+def test_mentions_are_recorded_and_notified_the_backends_way(saving):
+    """23 Dec: MentionUserIds get BiteGlanceMentions rows and a TagMention bell row each - not
+    the author, not a member who is not active, each once."""
+    c, db, _ = saving
+    db.members[MEMBER_B] = (True, False)
+    db.members[MEMBER_GONE] = (False, False)
+    r = c.post("/v1/bite/draft/save", json={**BODY, "MentionUserIds": [MEMBER_B.upper(), MEMBER_B, AUTHOR, MEMBER_GONE]},
+               headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200, r.get_json()
+    data = r.get_json()["Data"]
+    assert data["MentionsNotified"] == 1 and r.get_json()["Message"] == "Bite posted."
+    assert db.mentions == [(data["BiteId"], MEMBER_B)]
+    assert db.bell == [{"Recipient": MEMBER_B, "Type": "TagMention", "Actor": AUTHOR, "EntityId": data["BiteId"],
+                        "Body": BODY["Title"]}]
+
+
+def test_mentions_wait_for_the_grants_and_never_block_a_save(saving):
+    c, db, _ = saving
+    db.members[MEMBER_B] = (True, False)
+    db.can_mention = False
+    r = c.post("/v1/bite/draft/save", json={**BODY, "MentionUserIds": [MEMBER_B]}, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200 and r.get_json()["Data"]["MentionsNotified"] == 0 and db.bell == []
+
+
+@pytest.mark.parametrize("mentions, expected", [
+    ("abc", "must be a list of member ids"),
+    (["not-a-guid"], "MentionUserIds must be a GUID"),
+    ([str(uuid.uuid4()) for _ in range(21)], "At most 20 mentions"),
+])
+def test_bad_mentions_are_refused(saving, mentions, expected):
+    c, db, _ = saving
+    r = c.post("/v1/bite/draft/save", json={**BODY, "MentionUserIds": mentions}, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 400 and expected in r.get_json()["Message"] and db.bites == []
+
+
+def test_mentions_by_name_only_are_explained(saving):
+    c, _, _ = saving
+    r = c.post("/v1/bite/draft/save", json={**BODY, "Mentions": ["@asha"]}, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200 and "send MentionUserIds" in r.get_json()["Message"]
 
 
 def test_an_inactive_member_cannot_save(saving):
