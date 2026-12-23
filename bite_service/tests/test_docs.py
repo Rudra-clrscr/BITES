@@ -83,3 +83,21 @@ def test_links_carry_the_path_nginx_serves_the_api_under():
     assert yaml.safe_load(c.get("/openapi.yaml").get_data(as_text=True))["servers"][0]["url"] == "/"
     assert 'src="/docs/swagger-ui-bundle.js"' in c.get("/docs").get_data(as_text=True)
     app.extensions["bite"].queue.stop()
+
+
+def test_the_spec_leaves_out_demo_only_endpoints_unless_the_demo_runs():
+    """Staging and production (no DEMO_PAGE) answer 404 on them: they are not shown there."""
+    import yaml
+    app, _ = make_app()
+    shown = yaml.safe_load(app.test_client().get("/openapi.yaml").get_data(as_text=True))
+    assert not [t for t in shown["tags"] if "(demo only)" in t["name"]]
+    for path, item in shown["paths"].items():
+        for op in item.values():
+            if isinstance(op, dict):
+                assert not any("(demo only)" in t for t in op.get("tags", [])), path
+    assert "/v1/bite/stats" not in shown["paths"] and "/v1/bite/draft/save" in shown["paths"]
+    assert "Bite alerts" in shown["info"]["description"] and "BiteViewMilestone" in shown["info"]["description"]
+    demo, _ = make_app(demo=True)
+    full = yaml.safe_load(demo.test_client().get("/openapi.yaml").get_data(as_text=True))
+    assert "/v1/bite/stats" in full["paths"] and any("(demo only)" in t["name"] for t in full["tags"])
+    assert set(shown["paths"]) < set(full["paths"])
