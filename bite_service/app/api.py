@@ -249,7 +249,7 @@ def save_draft():
     """Save the author's final Bite - the draft's BitePost after their edits, plus the card's
     look - straight into the BONC database, as the member whose sign-in token comes with it.
     The body is the backend's POST /api/bites body; the answer is the saved Bite, like the
-    backend's. Mentions are not saved (and notify no one): that stays the backend's."""
+    backend's. MentionUserIds are recorded and notified (TagMention) the backend's way."""
     svc = _svc()
     if not svc.settings.db.configured or svc.store is None:
         return _error(503, "db_not_configured", "Saving is off: BITE_DB_SERVER, BITE_DB_NAME and BITE_DB_USER "
@@ -272,8 +272,8 @@ def save_draft():
         log.exception("bite save: database write failed")
         return _error(503, "db_unavailable", f"the Bite could not be saved to the database ({type(e).__name__})")
     saved["AuthorName"] = member.get("Name")
-    ignored = [k for k in ("Mentions", "MentionUserIds") if body.get(k)]
-    msg = "Bite posted." + (" Mentions are not saved by this service." if ignored else "")
+    by_name_only = body.get("Mentions") and not body.get("MentionUserIds")
+    msg = "Bite posted." + (" Mentions by name are not resolved: send MentionUserIds." if by_name_only else "")
     return jsonify(_envelope(saved, msg)), 200
 
 

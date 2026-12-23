@@ -15,6 +15,8 @@ Env overrides (all optional):
     BITE_DB_SERVER, BITE_DB_PORT (1433), BITE_DB_NAME, BITE_DB_USER, BITE_DB_PASSWORD
                       the BONC SQL Server database POST /v1/bite/draft/save writes Bites to
                       (app/bite_store.py). Unset: saving is off (503 db_not_configured).
+    BITE_ALERTS       1 to add Bite alerts to the BONC notification bell (app/bite_alerts.py);
+                      0 off. Overrides `alerts.enabled` in settings.yaml. Needs the database.
 
 Values can also come from bite_service/.env (gitignored); real env vars win.
 """
@@ -179,6 +181,14 @@ class Prompts:
 
 
 @dataclass
+class AlertSettings:
+    """Bite alerts in the BONC notification bell (app/bite_alerts.py)."""
+    enabled: bool = False
+    interval_sec: int = 15     # how often it looks for new likes, comment likes, view milestones
+    catch_up_min: int = 10     # at start it looks this far back, so a deploy loses nothing
+
+
+@dataclass
 class DbSettings:
     """The BONC SQL Server database Bites are saved to (app/bite_store.py), from env vars only."""
     server: str | None = None
@@ -216,6 +226,7 @@ class Settings:
     demo_page: bool = False
     backend_url: str | None = None   # BONC_BACKEND_URL: checks the member's token on save
     db: DbSettings = field(default_factory=DbSettings)
+    alerts: AlertSettings = field(default_factory=AlertSettings)
 
     @classmethod
     def load(cls, path: str | os.PathLike | None = None) -> "Settings":
@@ -226,6 +237,9 @@ class Settings:
         llm["model"] = os.environ.get("LLM_MODEL") or llm.get("model", LlmSettings.model)
         llm["name"] = os.environ.get("MODEL_NAME") or llm.get("name", LlmSettings.name)
         llm["api_key"] = os.environ.get("LLM_API_KEY") or llm.get("api_key")
+        alerts = dict(raw.get("alerts") or {})
+        if (os.environ.get("BITE_ALERTS") or "").strip() in ("0", "1"):
+            alerts["enabled"] = os.environ["BITE_ALERTS"].strip() == "1"
         prompt_file = Path(raw.get("prompt_file") or cls.prompt_file)
         if not prompt_file.is_absolute():
             prompt_file = PROJECT_ROOT / prompt_file
@@ -244,6 +258,7 @@ class Settings:
             demo_page=os.environ.get("DEMO_PAGE") == "1",
             backend_url=(os.environ.get("BONC_BACKEND_URL") or "").strip().rstrip("/") or None,
             db=DbSettings.from_env(),
+            alerts=AlertSettings(**alerts),
         )
 
     def prompts(self) -> Prompts:
