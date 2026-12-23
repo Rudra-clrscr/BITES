@@ -24,6 +24,23 @@ info:
 
     **One Bite at a time:** the model writes one Bite at a time; others wait in a queue of up
     to 20 (then `503 queue_full`, with `Retry-After`).
+
+    **Bite alerts** (since 23 Dec 2026) have no endpoint here. This service adds them to the BONC
+    notifications (`dbo.Notifications`), so they arrive like every other notification, through
+    the backend's `GET /api/Job/getMyNotifications`:
+
+    | Alert | `NotificationType` | Title |
+    |---|---|---|
+    | Someone liked your Bite | `PostLike` | {Name} liked your Bite |
+    | Someone liked your comment on a Bite | `BiteCommentLike` (new type) | {Name} liked your comment on a Bite |
+    | 50 / 100 / 500 / 1k people viewed your Bite | `BiteViewMilestone` (new type) | 50 people viewed your Bite! |
+    | Someone mentioned you in a Bite | `TagMention` | {Name} mentioned you in a Bite |
+
+    Every one has `EntityType: "Bite"` and `EntityId` = the BiteId: tapping it opens
+    `GET /api/bites/{EntityId}`. `ActorUserRowId` is who did it (none for milestones); `Body` is the
+    Bite's title, or the comment for a comment like. A mention alert is sent when the Bite is saved
+    with `MentionUserIds` (`POST /v1/bite/draft/save`). Comments and reposts on Bites are notified by
+    the backend, as before. No phone push: they appear in the notification list.
 servers:
   - url: /
     description: This server

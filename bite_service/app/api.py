@@ -821,10 +821,40 @@ def docs_page(name: str = "index.html"):
 @bp.get("/openapi.yaml")
 def openapi_spec():
     """The spec, with its server set to where the API is served, so Swagger's "Try it out"
-    calls this API and not the root of a shared domain."""
+    calls this API and not the root of a shared domain. Without DEMO_PAGE=1 (staging,
+    production) the demo-only endpoints - tagged "(demo only)", 404 there - are left out, so no
+    one builds on them."""
     spec = (STATIC_DIR / "openapi.yaml").read_text(encoding="utf-8")
     spec = spec.replace("\n  - url: /\n", f"\n  - url: {request.script_root or ''}/\n", 1)
+    if not _svc().settings.demo_page:
+        spec = _without_demo_only(spec)
     return Response(spec, mimetype="application/yaml")
+
+
+DEMO_ONLY_TAG = "(demo only)"
+
+
+def _without_demo_only(spec_text: str) -> str:
+    """The spec without the operations (and tags) marked "(demo only)"."""
+    import yaml
+
+    spec = yaml.safe_load(spec_text)
+    for path in list(spec.get("paths", {})):
+        item = spec["paths"][path]
+        for method in [m for m, op in item.items()
+                       if isinstance(op, dict) and any(DEMO_ONLY_TAG in t for t in op.get("tags", []))]:
+            del item[method]
+        if not any(m in item for m in ("get", "post", "put", "patch", "delete")):
+            del spec["paths"][path]
+    spec["tags"] = [t for t in spec.get("tags", []) if DEMO_ONLY_TAG not in t.get("name", "")]
+
+    class _Dumper(yaml.SafeDumper):
+        pass
+
+    def _text(dumper, value):   # long descriptions stay readable blocks
+        return dumper.represent_scalar("tag:yaml.org,2002:str", value, style="|" if "\n" in value else None)
+    _Dumper.add_representer(str, _text)
+    return yaml.dump(spec, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=1000)
 
 
 @bp.get("/bonc")
