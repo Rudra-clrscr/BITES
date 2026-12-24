@@ -113,6 +113,43 @@ def test_too_long_bullets_lose_whole_points_from_the_end():
     assert {"Code": "summary_cut", "Values": ["point"]} in r.Warnings
 
 
+LONG_POINTS = [f"{a} {b}" for a, b in [
+    ("Bagasse from two Satara sugar mills is bought on a three-year contract at a fixed price,",
+     "which protects the margin after raw material costs rose by thirty per cent this year."),
+    ("Sixty-four machine operators finished a six-week course with ITI Pune before the launch,",
+     "forty per cent of them women, and twenty more start the next batch in January."),
+    ("SIDBI lent nine crore rupees for the building and the presses, the rest came from profits,",
+     "so the founders kept all of the equity and took no outside investor on board."),
+    ("Samples for Kenya and the UAE leave next month after both buyers visited the stall at",
+     "PackExpo, where the team also met three hotel chains looking for plastic-free cups."),
+    ("The Chakan plant runs two shifts and makes four and a half tonnes of packaging every day,",
+     "most of it plates and bowls for food delivery kitchens across Pune and Mumbai."),
+    ("Orders grew from two point one crore rupees in the last financial year to six point eight,",
+     "after the ban on single-use plastic pushed caterers and cloud kitchens to switch suppliers."),
+]]
+
+
+def test_too_long_with_a_takeaway_loses_a_point_and_keeps_the_takeaway():
+    # Seen on prod, 24 Dec: the takeaway is the last line, so trimming from the end cut it
+    # off at a sentence and the author got only points.
+    takeaway = "Meet us at PackExpo Mumbai, stall B-14."
+    answer = {"headline": "H", "points": LONG_POINTS, "takeaway": takeaway}
+    r, _ = summarize("highlights_takeaway", answer, answer)
+    lines = r.Summary.split("\n")
+    assert r.Cut == "point" and r.CharCount <= 750
+    assert lines[-1] == takeaway
+    assert lines[:-1] == [f"{BULLET} {p}" for p in LONG_POINTS[:len(lines) - 1]]
+
+
+def test_too_long_with_an_intro_keeps_the_intro():
+    intro = "GreenPack has opened a second plant in Pune."
+    answer = {"headline": "H", "intro": intro, "points": LONG_POINTS}
+    r, _ = summarize("brief_highlights", answer, answer)
+    lines = r.Summary.split("\n")
+    assert r.Cut == "point" and r.CharCount <= 750 and lines[0] == intro
+    assert lines[1:] == [f"{BULLET} {p}" for p in LONG_POINTS[:len(lines) - 1]]
+
+
 def test_cut_off_mid_point_drops_that_point():
     raw = json.dumps({"headline": "H", "points": POINTS[:3]})[:-2] + ', "Demand from FMCG br'
     r, _ = summarize("highlights", (raw, "length"))

@@ -228,17 +228,20 @@ class Summarizer:
         return keep_first_emoji(text, lim.max_emoji)
 
     def _fit(self, text: str, fmt: Format) -> Cut:
-        """`text` within limits.max_chars. A bulleted Bite loses whole points from the end
-        first (`how="point"`), keeping at least two lines; anything else, or a Bite still too
-        long after that, is cut by textlen.truncate."""
+        """`text` within limits.max_chars. A bulleted Bite loses whole points first, the last
+        point first (`how="point"`), keeping its intro or takeaway and at least two lines: a
+        Highlights + Takeaway Bite ends with its takeaway, which must not be the line that goes.
+        Anything else, or a Bite still too long after that, is cut by textlen.truncate."""
         limit = self.settings.limits.max_chars
         if self._len(text) <= limit:
             return Cut(text.strip(), "none")
         if fmt.has_points:
             lines = text.strip().split("\n")
-            while (len(lines) > 2 and lines[-1].startswith(BULLET)
-                   and self._len("\n".join(lines)) > limit):
-                lines.pop()
+            while len(lines) > 2 and self._len("\n".join(lines)) > limit:
+                points = [i for i, line in enumerate(lines) if line.startswith(BULLET)]
+                if not points:
+                    break
+                lines.pop(points[-1])
             joined = "\n".join(lines)
             if self._len(joined) <= limit:
                 return Cut(joined, "point")
