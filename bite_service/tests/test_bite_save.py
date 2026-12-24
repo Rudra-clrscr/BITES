@@ -7,6 +7,7 @@ import uuid
 import pytest
 import requests
 
+from app.bite_slug import bite_slug
 from app.bite_store import BiteStore, SaveRefused, parse
 from app.config import DbSettings
 from app.member_auth import AuthUnavailable, InvalidToken, MemberAuth
@@ -226,6 +227,8 @@ def test_saves_the_bite_and_its_hashtags_as_the_tokens_member(saving):
     assert str(bite["TaglineX"]) == "0.123" and bite["TaglineStyle"] == "sunny"
     assert bite["SourceType"] == "Article" and bite["SourceAuthorId"] == ARTICLE_WRITER and bite["SourcePostId"] == ARTICLE
     assert data["SourceType"] == "Article" and data["SourceSlug"] == "greenpack-opens-second-pune-plant"
+    # The page address, from the Title as posted: the Bite page finds it by its last 8 characters.
+    assert data["BiteSlug"] == bite_slug(BODY["Title"], data["BiteId"]) and data["BiteSlug"].endswith(data["BiteId"][:8])
     # existing tag counted again, new ones made, #words in the Summary included, all lower case
     names = {t["Name"]: t["UsageCount"] for t in db.hashtags.values()}
     assert names == {"bonc": 8, "greenpack": 1, "packaging": 1}

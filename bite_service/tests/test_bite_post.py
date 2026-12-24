@@ -23,7 +23,8 @@ def test_wait_returns_the_bite_and_its_post_body():
         post = data["BitePost"]
         assert post == {"BiteId": data["BiteId"], "Title": data["Result"]["Headline"], "Summary": data["Result"]["Summary"],
                         "KeyPoints": [], "Hashtags": [t.lstrip("#") for t in data["Result"]["Hashtags"]],
-                        "SourcePostId": GUID, "SourceType": "Quick BONC", "SourceSlug": None}
+                        "SourcePostId": GUID, "SourceType": "Quick BONC", "SourceSlug": None,
+                        "BiteSlug": "greenpack-opens-in-pune-" + data["BiteId"][:8]}
         assert data["StreamUrl"] == f"/v1/bite/draft/{data['JobId']}/stream"
     finally:
         app.extensions["bite"].queue.stop()

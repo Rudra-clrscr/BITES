@@ -499,7 +499,7 @@ paths:
               SourceType: Article
       responses:
         "200":
-          description: "Saved. `Data` is the Bite as stored (`BiteId`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `SourceLinked`, `MentionsNotified`, `CreatedAt`, counters 0, `IsMine: true`)."
+          description: "Saved. `Data` is the Bite as stored (`BiteId`, `BiteSlug`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `SourceLinked`, `MentionsNotified`, `CreatedAt`, counters 0, `IsMine: true`)."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Envelope"}
@@ -782,6 +782,64 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/JobNotFound"}
+
+  /v1/bite/slug/{slug}:
+    get:
+      tags: [Bites]
+      summary: Find a Bite by its page address (Bite slug)
+      description: |
+        A Bite's page is `/bites/{slug}`, like an article's `/article/{slug}`. The slug is the
+        Bite's `Title` in words + the **first 8 characters of its `BiteId`**:
+
+        `/bites/greenpack-opens-second-plant-in-pune-00affe31`
+
+        Nothing is stored: the backend's Bite APIs already send `Title` and `BiteId`, so the site
+        builds the slug for every card with this function (the service uses the same rule):
+
+        ```js
+        function biteSlug(title, biteId) {
+          let w = String(title || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+          if (w.length > 80) {
+            const cut = w.slice(0, 81);
+            w = (cut.includes("-") ? cut.slice(0, cut.lastIndexOf("-")) : cut.slice(0, 80)).replace(/^-+|-+$/g, "");
+          }
+          const id = String(biteId).toLowerCase().slice(0, 8);
+          return w ? `${w}-${id}` : id;
+        }
+        ```
+
+        The Bite page calls this once (on the server), then loads the Bite with the backend's
+        `GET /api/bites/{BiteId}`. The last 8 characters find the Bite, so the page opens even
+        with old or wrong words: then `IsCanonical` is `false`, and the page should redirect
+        (301) to `Url`, so search engines index one address per Bite.
+        Words in any script are kept: a Hindi title keeps its Devanagari words.
+      operationId: findBiteBySlug
+      parameters:
+        - {name: slug, in: path, required: true, schema: {type: string}, example: greenpack-opens-second-plant-in-pune-00affe31}
+      responses:
+        "200":
+          description: The Bite this address names.
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: Bite found.
+                Data:
+                  BiteId: 00affe31-0e5d-49bc-8db3-110e2e36ebde
+                  Slug: greenpack-opens-second-plant-in-pune-00affe31
+                  IsCanonical: true
+                  Url: https://boncnetwork.com/bites/greenpack-opens-second-plant-in-pune-00affe31
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404":
+          description: "`bite_not_found`: no live Bite has this address (deleted, or never posted)."
+          content:
+            application/json:
+              example:
+                Success: false
+                Message: No live Bite has this address.
+                Data: {code: bite_not_found, message: No live Bite has this address.}
+        "503":
+          description: "`db_not_configured` or `unavailable`: the database is off or cannot be reached."
 
   /v1/bite/source/{SourcePostId}:
     get:
@@ -1427,6 +1485,7 @@ components:
         Hashtags: {type: array, items: {type: string}, description: "Without `#`."}
         SourcePostId: {type: string, format: uuid, nullable: true}
         SourceType: {type: string, nullable: true, enum: [Article, NetworkArticle, Quick BONC, null]}
+        BiteSlug: {type: string, nullable: true, description: "The Bite page's address, `/bites/{BiteSlug}`: the Title's words + the first 8 characters of `BiteId`. The save answer has the final one (from the Title posted). See `GET /v1/bite/slug/{slug}`."}
         SourceSlug: {type: string, nullable: true, description: "The article's or network article's `Slug`, for \"Read full article\" (`/article/{SourceSlug}`, `?source=network` for a network article). Null for a post or a Bite from scratch. Not saved: for a Bite read from the backend, use `GET /v1/bite/source/{SourcePostId}`."}
       example:
         Title: GreenPack opens second Pune plant
@@ -1436,6 +1495,7 @@ components:
         SourcePostId: 08219d55-e228-40a5-a9ba-f1f60038481e
         SourceType: Article
         SourceSlug: greenpack-opens-second-pune-plant
+        BiteSlug: greenpack-opens-second-pune-plant-00affe31
 
     DraftEnvelope:
       allOf:
