@@ -392,6 +392,24 @@ _REFUSAL_CODES = {"PK_Bites": "bite_already_saved"}
 IDLE_RECONNECT_SEC = 300   # a connection unused this long is opened again rather than trusted
 
 
+# GET /v1/bite/source/{id} and BitePost.SourceSlug: the Bite's source and its slug. The backend's
+# Bite APIs send SourcePostId but no slug (dbo.Bites has no slug column, and its Entity Framework
+# model is not ours to change), and the site opens an article only by its slug. Reads only the
+# columns the save already reads (db grants: Id, Slug, IsDeleted).
+_SOURCE_SQL = """
+SET NOCOUNT ON;
+DECLARE @src uniqueidentifier = %s;
+SELECT TOP 1 Kind, Slug FROM (
+    SELECT 1 AS o, N'Article' AS Kind, Slug FROM dbo.Articles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0
+    UNION ALL SELECT 2, N'NetworkArticle', Slug FROM dbo.NetworkArticles WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0
+    UNION ALL SELECT 3, N'Quick BONC', NULL FROM dbo.Posts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0
+    UNION ALL SELECT 4, N'Quick BONC', NULL FROM dbo.GroupPosts WHERE Id = @src AND ISNULL(IsDeleted, 0) = 0
+) s ORDER BY o;
+"""
+SOURCE_CACHE_SEC = 600
+SOURCE_CACHE_MAX = 5000
+
+
 class BiteStore:
     """Writes Bites. Keeps ONE connection open between saves and sends each save as one batch:
     from a laptop in India a connect costs 3-5 s and every trip 0.1-0.9 s (measured 2026-12-15),
@@ -403,6 +421,7 @@ class BiteStore:
         self._connect = connect or self._pymssql
         self._clock = clock or time.monotonic
         self._widths: dict[str, int] | None = None
+        self._sources: dict[str, tuple[float, tuple[str, str | None]]] = {}
         self._conn = None
         self._used = 0.0
         self._lock = threading.Lock()
@@ -490,6 +509,23 @@ class BiteStore:
                     if fresh or attempt == 2:
                         raise
                     log.info("bite store: the kept connection failed (%s); reconnecting", type(e).__name__)
+
+    def source(self, source_id: str) -> tuple[str, str | None] | None:
+        """(SourceType, Slug) of the live article, network article or post with this id, or
+        None: unknown or deleted. Posts have no slug. Found answers are kept SOURCE_CACHE_SEC,
+        so the draft polls and repeated "Read full article" clicks cost one query."""
+        key = str(source_id).lower()
+        now = self._clock()
+        hit = self._sources.get(key)
+        if hit and now - hit[0] < SOURCE_CACHE_SEC:
+            return hit[1]
+        row = self._run(_SOURCE_SQL, (key,))
+        found = (str(row[0]), row[1] or None) if row else None
+        if found:
+            if len(self._sources) >= SOURCE_CACHE_MAX:
+                self._sources.clear()
+            self._sources[key] = (now, found)
+        return found
 
     def delete(self, member_id: str, bite_id: str, *, admin: bool = False) -> None:
         """Delete a Bite the way the backend does: it is hidden (IsDeleted = 1, DeletedAt = now),

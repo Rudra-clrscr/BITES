@@ -26,6 +26,9 @@
     DELETE /v1/bite/draft/save/<biteId>  delete it the backend's way (hidden, IsDeleted = 1):
                                          only its author, or an admin
     GET    /demo/staging                 whether saving is set up, for the /bonc demo (DEMO_PAGE=1)
+    GET    /v1/bite/source/<sourcePostId> a Bite's "Read full article" link: redirects to the
+                                         article's page on the site by its slug (the backend's
+                                         Bite APIs send no slug), or with ?Redirect=false the slug
 
 Every JSON response is the company `ApiResponse<T>` envelope - `Success`, `Message`, `Data` -
 exactly as the moderation service sends it, with refusals carrying `Data.code`. The contract
@@ -43,6 +46,7 @@ import json
 import logging
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import (Blueprint, Response, current_app, jsonify, redirect, request, send_from_directory,
                    stream_with_context)
@@ -80,7 +84,7 @@ _DEMO_ONLY = _ENGAGEMENT_MOCKS | _ADMIN_ENDPOINTS | {"bite.staging_status"}
 # need the token when one is set.
 _OPEN_ENDPOINTS = frozenset({"bite.root", "bite.health", "bite.ready", "bite.demo_page", "bite.demo_samples",
                              "bite.demo_length_js", "bite.bonc_page", "bite.docs_page",
-                             "bite.openapi_spec"}) | _ENGAGEMENT_MOCKS
+                             "bite.openapi_spec", "bite.source_link"}) | _ENGAGEMENT_MOCKS
 
 log = logging.getLogger("bite.api")
 bp = Blueprint("bite", __name__)
@@ -188,8 +192,22 @@ def _with_urls(data: dict, create: bool = False) -> dict:
     kind = "translate" if data.get("Kind") == "translate" else "draft" if create else "summary"
     data["StreamUrl"] = f"{request.script_root}/v1/bite/{kind}/{data['JobId']}/stream"
     if create and data.get("Kind") == "bite":
-        data["BitePost"] = bite_post(data)
+        data["BitePost"] = bite_post(data, _source_slug)
     return data
+
+
+def _source_slug(source_id: str) -> str | None:
+    """The article's or network article's slug for BitePost.SourceSlug; None for a post, an
+    unknown id, or when the database is off or cannot be reached (the Bite still comes back)."""
+    store = _svc().store
+    if store is None:
+        return None
+    try:
+        found = store.source(source_id)
+    except Exception as e:  # noqa: BLE001
+        log.warning("source slug for %s: %s", source_id, type(e).__name__)
+        return None
+    return found[1] if found else None
 
 
 _FAILURE_HTTP_STATUS = {
@@ -359,6 +377,41 @@ def _queue(item, what: str, create: bool = False):
     return jsonify(_envelope(data, msg)), 202
 
 
+@bp.get("/v1/bite/source/<SourcePostId>")
+def source_link(SourcePostId: str):  # noqa: N803 - the name the spec and the site use
+    """A Bite's "Read full article" link. The backend's Bite APIs send SourcePostId and
+    SourceType but no slug, and the site opens an article only by its slug, so the site links
+    here when SourceSlug is missing: one look-up when the reader clicks, nothing while the page
+    loads. 302 to SITE_URL + /article/<slug> (+ ?source=network), or /post/<id> for a post.
+    `?Redirect=false`: 200 with the slug and the link instead, for the app."""
+    try:
+        sid = str(uuid.UUID(SourcePostId))
+    except ValueError:
+        return _error(400, "invalid_field", "The source id must be a GUID (the Bite's SourcePostId).",
+                      field="SourcePostId")
+    store = _svc().store
+    if store is None:
+        return _error(503, "db_not_configured", "Source links are off: BITE_DB_SERVER, BITE_DB_NAME and "
+                      "BITE_DB_USER are not set")
+    try:
+        found = store.source(sid)
+    except Exception as e:  # noqa: BLE001
+        log.warning("source link for %s: %s", sid, type(e).__name__)
+        return _error(503, "unavailable", "The database could not be reached. Try again.")
+    if not found or (found[0] != "Quick BONC" and not found[1]):
+        return _error(404, "source_not_found", "No live article or post has this id.")
+    kind, slug = found
+    if kind == "Quick BONC":
+        path = f"/post/{sid}"
+    else:
+        path = f"/article/{quote(slug, safe='')}" + ("?source=network" if kind == "NetworkArticle" else "")
+    url = _svc().settings.site_url + path
+    if (request.args.get("Redirect") or "").strip().lower() in ("false", "0", "no"):
+        return jsonify(_envelope({"SourcePostId": sid, "SourceType": kind, "SourceSlug": slug, "Url": url},
+                                 "Source found."))
+    return redirect(url, code=302)
+
+
 @bp.get("/v1/bite/languages")
 def languages():
     """The languages a Bite can be translated into (POST /v1/bite/translate), for a picker."""
@@ -507,7 +560,8 @@ def _stream_job(job_id: str, create: bool = False):
                     if create:
                         data["BitePost"] = bite_post({
                             "Kind": "bite", "Result": event.data.get("Result"), "BiteId": job.bite_id,
-                            "ContentId": job.article.content_id, "SourceType": job.article.source_type})
+                            "ContentId": job.article.content_id, "SourceType": job.article.source_type},
+                            _source_slug)
                     event = type(event)(event.seq, event.kind, data)
                 yield _sse(event)
                 after = event.seq

@@ -225,6 +225,7 @@ class Settings:
     service_token: str | None = None
     demo_page: bool = False
     backend_url: str | None = None   # BONC_BACKEND_URL: checks the member's token on save
+    site_url: str = "https://boncnetwork.com"   # SITE_URL: the BONC web site GET /v1/bite/source sends to
     db: DbSettings = field(default_factory=DbSettings)
     alerts: AlertSettings = field(default_factory=AlertSettings)
 
@@ -257,6 +258,7 @@ class Settings:
             service_token=os.environ.get("SERVICE_TOKEN") or None,
             demo_page=os.environ.get("DEMO_PAGE") == "1",
             backend_url=(os.environ.get("BONC_BACKEND_URL") or "").strip().rstrip("/") or None,
+            site_url=(os.environ.get("SITE_URL") or "").strip().rstrip("/") or cls.site_url,
             db=DbSettings.from_env(),
             alerts=AlertSettings(**alerts),
         )

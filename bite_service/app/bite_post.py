@@ -12,6 +12,8 @@ rules (Bites-Glance-API.md, section 6):
     Hashtags       with or without "#", at most 30
     SourcePostId   the BONC post's or article's GUID, when the Bite is made from one
     SourceType     Article | Quick BONC (also accepted: post, QuickBonc, NetworkArticle)
+    SourceSlug     the article's or network article's Slug, for its "Read full article" link
+                   (null for a post or without a source). Not saved: dbo.Bites has no slug column.
     BiteId         the id reserved when the job was created; the Bite is saved under it
 """
 from __future__ import annotations
@@ -55,10 +57,11 @@ def _guid(value: str | None) -> str | None:
         return None
 
 
-def bite_post(snapshot: dict) -> dict | None:
+def bite_post(snapshot: dict, source_slug=None) -> dict | None:
     """The `POST /api/bites` body for a finished Bite job (a JobQueue snapshot), or None while
     the job has no result. A ContentId that is not a GUID (a test id, an integer) is not a BONC
-    post id: the Bite is then posted as made from scratch."""
+    post id: the Bite is then posted as made from scratch. `source_slug(SourcePostId)` gives
+    the source's slug (or None)."""
     result = snapshot.get("Result")
     if not result or snapshot.get("Kind") != "bite":
         return None
@@ -71,4 +74,5 @@ def bite_post(snapshot: dict) -> dict | None:
         "Hashtags": [t.lstrip("#") for t in result.get("Hashtags") or [] if t.lstrip("#")],
         "SourcePostId": source_post_id,
         "SourceType": SOURCE_TYPES.get(snapshot.get("SourceType")) if source_post_id else None,
+        "SourceSlug": source_slug(source_post_id) if source_post_id and source_slug else None,
     }
