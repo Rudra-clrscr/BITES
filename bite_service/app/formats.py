@@ -5,8 +5,12 @@
     brief_highlights     1-2 sentences, then bullet points
     highlights_takeaway  bullet points, then 1-2 sentences to close
 
-How many bullet points is the model's call, from what the article holds: usually 3 to 5, at
-most 7 (MAX_POINTS). The grammar enforces the bounds; the prompt asks it never to pad.
+How many bullet points is the model's call, from what the article holds: the prompt asks for 5
+or 6 when the article has that many, at most 6 (MAX_POINTS, decided 2026-12-24: Bites kept
+coming back with 4). The grammar enforces the bounds; the prompt asks it never to pad.
+
+An intro or a takeaway the model left empty is filled with the first (or last) point when the
+text is cleaned, so a Brief + Highlights Bite always opens with a sentence, not a bullet.
 
 The model writes each piece as its own JSON field (`summary`, `intro`, `points`, `takeaway`),
 so the grammar holds it to the shape: a list of points cannot come back as one run-on
@@ -39,7 +43,7 @@ DEFAULT_FORMAT = "brief_highlights"
 # One paragraph: the only shape an article can be used in as it is, so the short-article path
 # (Summarizer.original_if_short) is taken only when a request asks for it by name.
 PARAGRAPH_FORMAT = "brief"
-MAX_POINTS = 7
+MAX_POINTS = 6
 # A point sharing this much of its words with an earlier line is a repeat and is dropped. A 2B
 # model sometimes loops on a point, more in Indic languages: qwen3.5:2b wrote the same Bengali
 # point three times in a row.
@@ -117,8 +121,29 @@ class Format:
         return {"type": "object", "properties": props, "required": list(props),
                 "additionalProperties": False}
 
+    def _fill_empty_text(self, fields: dict, clean: Callable[[str], str]) -> dict:
+        """`fields` with an empty intro or takeaway filled by the nearest point: the first
+        point for a text piece before the points, the last for one after them. Only while at
+        least one point is left, so the Bite keeps its bullets."""
+        points_at = next((i for i, p in enumerate(self.parts) if p.kind == "points"), None)
+        if points_at is None:
+            return fields
+        name = self.parts[points_at].name
+        out = dict(fields)
+        for i, p in enumerate(self.parts):
+            if p.kind != "text" or clean(str(out.get(p.name) or "")):
+                continue
+            raw = out.get(name)
+            points = [x for x in raw if clean(str(x))] if isinstance(raw, list) else []
+            if len(points) < 2:
+                continue
+            moved = points.pop(0 if i < points_at else -1)
+            out[p.name], out[name] = moved, points
+        return out
+
     def repeated_points(self, fields: dict, clean: Callable[[str], str]) -> int:
         """How many points `compose` drops as repeats of an earlier line: the model looped."""
+        fields = self._fill_empty_text(fields, clean)
         earlier: list[frozenset] = []
         repeated = 0
         for p in self.parts:
@@ -145,6 +170,8 @@ class Format:
         as `fields` grows: pieces are taken in order and composing stops at the first one
         that has not started, so the stream can send it as appended deltas.
         """
+        if clean:
+            fields = self._fill_empty_text(fields, clean)
         lines: list[str] = []
         earlier: list[frozenset] = []   # the words of each line so far, to catch a repeated point
         for p in self.parts:
