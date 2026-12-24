@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v17
+version: bite-summary-v18
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -68,22 +68,23 @@ formats:
 
   highlights: |-
     Format: bullet points, one for each key point of the article, the most important first.
-    Decide how many from the article: usually 3 to 5, up to 7 when it has more key points. Never pad with a weak or repeated point.
-    Each point is one full sentence with its specifics: names, figures, places, results.
+    Write 5 or 6 points when the article has that many key points, never more than 6; fewer only when it really has fewer. Never pad with a weak or repeated point.
+    Each point is one short sentence, about 15 words, with its specifics: names, figures, places, results.
     Write the points without bullet symbols or numbers.
     Return JSON: {{"headline": "...", "points": ["...", "...", "..."], "key_terms": ["...", "...", "...", "..."], "hashtags": ["#...", "#...", "#..."], "language": "..."}}
 
   brief_highlights: |-
     Format: an intro of 1 or 2 sentences with the main outcome, then bullet points with the key points behind it.
-    Decide how many points from the article: usually 3 to 5, up to 7 when it has more key points. Never pad with a weak or repeated point, and do not repeat the intro.
-    Each point is one full sentence with its specifics: names, figures, places, results.
+    Always write the intro first: it is required and never empty.
+    Then write 5 or 6 points when the article has that many key points, never more than 6; fewer only when it really has fewer. Never pad with a weak or repeated point, and do not repeat the intro.
+    Each point is one short sentence, about 15 words, with its specifics: names, figures, places, results.
     Write the points without bullet symbols or numbers.
     Return JSON: {{"headline": "...", "intro": "...", "points": ["...", "...", "..."], "key_terms": ["...", "...", "...", "..."], "hashtags": ["#...", "#...", "#..."], "language": "..."}}
 
   highlights_takeaway: |-
     Format: bullet points with the key points, then a takeaway of 1 or 2 sentences: what it means, or the call to action.
-    Decide how many points from the article: usually 3 to 5, up to 7 when it has more key points. Never pad with a weak or repeated point.
-    Each point is one full sentence with its specifics: names, figures, places, results. Do not repeat the points in the takeaway.
+    Write 5 or 6 points when the article has that many key points, never more than 6; fewer only when it really has fewer. Never pad with a weak or repeated point.
+    Each point is one short sentence, about 15 words, with its specifics: names, figures, places, results. Always end with the takeaway: it is required and never empty, and does not repeat the points.
     Write the points without bullet symbols or numbers.
     Return JSON: {{"headline": "...", "points": ["...", "...", "..."], "takeaway": "...", "key_terms": ["...", "...", "...", "..."], "hashtags": ["#...", "#...", "#..."], "language": "..."}}
 

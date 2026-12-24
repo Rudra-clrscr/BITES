@@ -122,15 +122,39 @@ def test_cut_off_mid_point_drops_that_point():
     assert {"Code": "model_stopped_early", "Values": []} in r.Warnings
 
 
-def test_the_model_picks_how_many_points_from_3_to_7():
+def test_the_model_picks_how_many_points_from_3_to_6():
     schema = get_format("highlights").schema()["properties"]["points"]
-    assert (schema["minItems"], schema["maxItems"]) == (3, 7)
+    assert (schema["minItems"], schema["maxItems"]) == (3, 6)   # at most 6: decided 2026-12-24
     for fmt_id in ("brief_highlights", "highlights_takeaway"):
-        assert get_format(fmt_id).schema()["properties"]["points"]["maxItems"] == 7
-    assert "usually 3 to 5, up to 7" in Settings().prompts().formats["highlights"]
-    seven = [f"Point {i} about the Pune plant." for i in range(1, 8)]
-    r, _ = summarize("highlights", {"headline": "H", "points": seven})
-    assert r.Summary.count(BULLET) == 7
+        assert get_format(fmt_id).schema()["properties"]["points"]["maxItems"] == 6
+    for fmt_id in ("highlights", "brief_highlights", "highlights_takeaway"):
+        assert "5 or 6 points" in Settings().prompts().formats[fmt_id]
+        assert "never more than 6" in Settings().prompts().formats[fmt_id]
+    six = [f"Point {i} about the Pune plant." for i in range(1, 7)]
+    r, _ = summarize("highlights", {"headline": "H", "points": six})
+    assert r.Summary.count(BULLET) == 6
+
+
+@pytest.mark.parametrize("intro", ["", "   "])
+def test_an_empty_intro_is_filled_with_the_first_point(intro):
+    r, _ = summarize("brief_highlights", {"headline": "H", "intro": intro, "points": POINTS})
+    lines = r.Summary.split("\n")
+    assert lines[0] == POINTS[0]                        # a sentence first, never a bullet
+    assert lines[1:] == [f"{BULLET} {p}" for p in POINTS[1:]]
+
+
+def test_an_empty_takeaway_is_filled_with_the_last_point():
+    r, _ = summarize("highlights_takeaway", {"headline": "H", "points": POINTS, "takeaway": ""})
+    lines = r.Summary.split("\n")
+    assert lines[:-1] == [f"{BULLET} {p}" for p in POINTS[:-1]]
+    assert lines[-1] == POINTS[-1]
+
+
+def test_an_empty_intro_keeps_a_lone_point_as_a_bullet():
+    fmt = get_format("brief_highlights")
+    assert fmt.compose({"intro": "", "points": ["Only point."]}, str.strip) == f"{BULLET} Only point."
+    # The live preview (no cleaning) is never rearranged: it only grows.
+    assert fmt.compose({"intro": "", "points": POINTS[:2]}) == "\n".join(["", *(f"{BULLET} {p}" for p in POINTS[:2])])
 
 
 def lengthen_on(*answers):

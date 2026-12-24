@@ -174,7 +174,7 @@ paths:
                     InputTruncated: false
                     Warnings: []
                     Model: BONC B&G AI
-                    PromptVersion: bite-summary-v17
+                    PromptVersion: bite-summary-v18
                     Timing: {TtftMs: 21000, TotalMs: 72000, PromptTokens: 1100, CompletionTokens: 180}
                     Format: brief
                     Hashtags: ["#GreenPack", "#CompostablePackaging", "#Pune", "#PackExpoMumbai"]
@@ -696,7 +696,7 @@ paths:
                     Format: highlights
                     Warnings: []
                     Model: BONC B&G AI
-                    PromptVersion: bite-summary-v17
+                    PromptVersion: bite-summary-v18
         "202":
           description: Queued. Follow `StreamUrl`, or poll `GET /v1/bite/translate/{id}`.
           content:
@@ -1262,7 +1262,7 @@ paths:
                   status: ready
                   model_server: ok
                   model: BONC B&G AI
-                  prompt_version: bite-summary-v17
+                  prompt_version: bite-summary-v18
                   limits: {max_chars: 750, target_chars: 700, min_chars: 550, headline_max_chars: 80, count_rule: word_chars}
                   queue: {Waiting: 0, Running: false, MaxWaiting: 20, AverageJobSec: 60.0}
                   service_auth: open
