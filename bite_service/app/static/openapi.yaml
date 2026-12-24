@@ -783,6 +783,60 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/JobNotFound"}
 
+  /v1/bite/source/{SourcePostId}:
+    get:
+      tags: [Bites]
+      summary: Open a Bite's source article ("Read full article")
+      description: |
+        The backend's Bite APIs (`GET /api/bites`, `/api/bites/{id}`, the feeds) send `SourcePostId`
+        and `SourceType` but **no slug**, and the site opens an article only by its slug. Use this
+        as the "Read full article" link when a Bite has no `SourceSlug`:
+
+        `https://boncaiprodapi.boncnetwork.com/svm/bites/v1/bite/source/{SourcePostId}`
+
+        It looks the source up when the reader clicks (nothing while the page loads) and answers
+        `302` to the page on the site:
+
+        | Source | Goes to |
+        |---|---|
+        | Article | `/article/{Slug}` |
+        | Network article | `/article/{Slug}?source=network` |
+        | Post (Quick BONC) | `/post/{SourcePostId}` |
+
+        `?Redirect=false`: `200` with `SourceType`, `SourceSlug` and `Url` instead, for the app.
+      operationId: openBiteSource
+      parameters:
+        - {name: SourcePostId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Redirect, in: query, required: false, schema: {type: boolean, default: true}}
+      responses:
+        "302":
+          description: To the article's or post's page on the BONC site.
+          headers:
+            Location: {schema: {type: string}, description: "e.g. https://boncnetwork.com/article/annual-report-for-the-fy-25-26-211ceb11?source=network"}
+        "200":
+          description: With `Redirect=false`.
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: Source found.
+                Data:
+                  SourcePostId: 2e979669-5a43-46cc-b42a-33e9c17649a4
+                  SourceType: NetworkArticle
+                  SourceSlug: annual-report-for-the-fy-25-26-211ceb11
+                  Url: https://boncnetwork.com/article/annual-report-for-the-fy-25-26-211ceb11?source=network
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "404":
+          description: "`source_not_found`: no live article or post has this id (deleted, or an article without a slug)."
+          content:
+            application/json:
+              example:
+                Success: false
+                Message: No live article or post has this id.
+                Data: {code: source_not_found, message: No live article or post has this id.}
+        "503":
+          description: "`db_not_configured` or `unavailable`: the database is off or cannot be reached."
+
   /v1/bite/languages:
     get:
       tags: [Translation]
@@ -1373,6 +1427,7 @@ components:
         Hashtags: {type: array, items: {type: string}, description: "Without `#`."}
         SourcePostId: {type: string, format: uuid, nullable: true}
         SourceType: {type: string, nullable: true, enum: [Article, NetworkArticle, Quick BONC, null]}
+        SourceSlug: {type: string, nullable: true, description: "The article's or network article's `Slug`, for \"Read full article\" (`/article/{SourceSlug}`, `?source=network` for a network article). Null for a post or a Bite from scratch. Not saved: for a Bite read from the backend, use `GET /v1/bite/source/{SourcePostId}`."}
       example:
         Title: GreenPack opens second Pune plant
         Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people.
@@ -1380,6 +1435,7 @@ components:
         Hashtags: [GreenPack, Pune]
         SourcePostId: 08219d55-e228-40a5-a9ba-f1f60038481e
         SourceType: Article
+        SourceSlug: greenpack-opens-second-pune-plant
 
     DraftEnvelope:
       allOf:
