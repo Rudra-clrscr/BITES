@@ -32,6 +32,7 @@ import uuid
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.bite_slug import bite_slug
 from app.config import DbSettings
 from app.textlen import length
 
@@ -409,6 +410,17 @@ SELECT TOP 1 Kind, Slug FROM (
 SOURCE_CACHE_SEC = 600
 SOURCE_CACHE_MAX = 5000
 
+# GET /v1/bite/slug/<slug>: the live Bites whose BiteId starts with the slug's last 8 characters
+# (app/bite_slug.py), newest first. A GUID's text can't be range-searched, so this reads every
+# row's id: fine at thousands of Bites; with many more, a computed, indexed column would do it.
+_BY_ID_START_SQL = """
+SET NOCOUNT ON;
+SELECT TOP 20 BiteId, Title FROM dbo.Bites
+WHERE CONVERT(char(36), BiteId) LIKE %s AND ISNULL(IsDeleted, 0) = 0
+ORDER BY CreatedAt DESC;
+"""
+SLUG_CACHE_SEC = 120
+
 
 class BiteStore:
     """Writes Bites. Keeps ONE connection open between saves and sends each save as one batch:
@@ -422,6 +434,7 @@ class BiteStore:
         self._clock = clock or time.monotonic
         self._widths: dict[str, int] | None = None
         self._sources: dict[str, tuple[float, tuple[str, str | None]]] = {}
+        self._by_start: dict[str, tuple[float, list[tuple[str, str]]]] = {}
         self._conn = None
         self._used = 0.0
         self._lock = threading.Lock()
@@ -527,6 +540,23 @@ class BiteStore:
             self._sources[key] = (now, found)
         return found
 
+    def bites_starting(self, id_start: str) -> list[tuple[str, str]]:
+        """(BiteId, Title) of the live Bites whose id starts with these 8 characters, newest
+        first. Found answers are kept SLUG_CACHE_SEC; none found is asked again every time, so
+        a Bite posted a moment ago is found at once."""
+        key = id_start.lower()
+        now = self._clock()
+        hit = self._by_start.get(key)
+        if hit and now - hit[0] < SLUG_CACHE_SEC:
+            return hit[1]
+        rows = self._run(_BY_ID_START_SQL, (key.upper() + "%",), all_rows=True) or []
+        found = [(str(r[0]).lower(), r[1] or "") for r in rows]
+        if found:
+            if len(self._by_start) >= SOURCE_CACHE_MAX:
+                self._by_start.clear()
+            self._by_start[key] = (now, found)
+        return found
+
     def delete(self, member_id: str, bite_id: str, *, admin: bool = False) -> None:
         """Delete a Bite the way the backend does: it is hidden (IsDeleted = 1, DeletedAt = now),
         not removed; its hashtag links and counts stay. Only its author may, or an admin. The
@@ -564,6 +594,7 @@ class BiteStore:
             "TaglineY": float(row.tagline_y) if row.tagline_y is not None else None,
             "KeyPoints": row.key_points, "ImageUrl": row.image_url, "Background": row.background, "Font": row.font,
             "Location": row.location, "Hashtags": sorted(row.hashtags), "SourcePostId": row.source_post_id,
+            "BiteSlug": bite_slug(row.title, bite_id),
             "SourceType": source_type, "SourceSlug": source_slug, "SourceLinked": bool(linked),
             "SourceAuthorId": str(source_author).lower() if source_author else None,
             "AuthorId": author_id, "MentionsNotified": int(notified or 0),

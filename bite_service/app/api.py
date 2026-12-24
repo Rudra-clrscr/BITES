@@ -26,6 +26,8 @@
     DELETE /v1/bite/draft/save/<biteId>  delete it the backend's way (hidden, IsDeleted = 1):
                                          only its author, or an admin
     GET    /demo/staging                 whether saving is set up, for the /bonc demo (DEMO_PAGE=1)
+    GET    /v1/bite/slug/<slug>          the BiteId a Bite page's address names
+                                         (/bites/<title-words>-<first 8 of BiteId>, app/bite_slug.py)
     GET    /v1/bite/source/<sourcePostId> a Bite's "Read full article" link: redirects to the
                                          article's page on the site by its slug (the backend's
                                          Bite APIs send no slug), or with ?Redirect=false the slug
@@ -52,6 +54,7 @@ from flask import (Blueprint, Response, current_app, jsonify, redirect, request,
                    stream_with_context)
 
 from app.bite_post import bite_post
+from app.bite_slug import bite_slug, id_start
 from app.bite_store import SaveRefused, parse as parse_bite
 from app.member_auth import AuthUnavailable, InvalidToken
 from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
@@ -84,7 +87,7 @@ _DEMO_ONLY = _ENGAGEMENT_MOCKS | _ADMIN_ENDPOINTS | {"bite.staging_status"}
 # need the token when one is set.
 _OPEN_ENDPOINTS = frozenset({"bite.root", "bite.health", "bite.ready", "bite.demo_page", "bite.demo_samples",
                              "bite.demo_length_js", "bite.bonc_page", "bite.docs_page",
-                             "bite.openapi_spec", "bite.source_link"}) | _ENGAGEMENT_MOCKS
+                             "bite.openapi_spec", "bite.source_link", "bite.bite_by_slug"}) | _ENGAGEMENT_MOCKS
 
 log = logging.getLogger("bite.api")
 bp = Blueprint("bite", __name__)
@@ -410,6 +413,36 @@ def source_link(SourcePostId: str):  # noqa: N803 - the name the spec and the si
         return jsonify(_envelope({"SourcePostId": sid, "SourceType": kind, "SourceSlug": slug, "Url": url},
                                  "Source found."))
     return redirect(url, code=302)
+
+
+@bp.get("/v1/bite/slug/<slug>")
+def bite_by_slug(slug: str):
+    """The Bite a page address names: /bites/<slug>, where the slug is the Title's words and the
+    first 8 characters of the BiteId (app/bite_slug.py). The site's Bite page calls this once,
+    then loads the Bite from the backend's GET /api/bites/{BiteId}. `IsCanonical: false` (old or
+    wrong words): send the reader to `Url`, so the page has one address for search engines."""
+    start = id_start(slug)
+    if not start:
+        return _error(400, "invalid_field", "A Bite slug ends with the first 8 characters of its BiteId, "
+                      "e.g. greenpack-opens-second-plant-00affe31.", field="slug")
+    store = _svc().store
+    if store is None:
+        return _error(503, "db_not_configured", "Bite slugs are off: BITE_DB_SERVER, BITE_DB_NAME and "
+                      "BITE_DB_USER are not set")
+    try:
+        found = store.bites_starting(start)
+    except Exception as e:  # noqa: BLE001
+        log.warning("bite slug %s: %s", start, type(e).__name__)
+        return _error(503, "unavailable", "The database could not be reached. Try again.")
+    if not found:
+        return _error(404, "bite_not_found", "No live Bite has this address.")
+    asked = slug.strip().lower()
+    # Two Bites whose ids start alike (rare): the one whose words match, else the newest.
+    bite_id, title = next(((i, t) for i, t in found if bite_slug(t, i) == asked), found[0])
+    canonical = bite_slug(title, bite_id)
+    return jsonify(_envelope({"BiteId": bite_id, "Slug": canonical, "IsCanonical": asked == canonical,
+                              "Url": f"{_svc().settings.site_url}/bites/{quote(canonical, safe='-')}"},
+                             "Bite found."))
 
 
 @bp.get("/v1/bite/languages")

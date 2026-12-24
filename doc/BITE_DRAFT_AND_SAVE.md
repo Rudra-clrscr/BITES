@@ -284,6 +284,35 @@ href = bite.SourceSlug
     : `${BITE_SERVICE}/v1/bite/source/${bite.SourcePostId}`
 ```
 
+### The Bite's own address (Bite slug)
+
+A Bite's page is `/bites/{slug}`, like an article's `/article/{slug}`: the Bite's `Title` in words
+and the first 8 characters of its `BiteId`, e.g. `/bites/greenpack-opens-second-plant-in-pune-00affe31`.
+Nothing is stored (no database change): the backend's Bite APIs already send `Title` and `BiteId`,
+so the site builds it for every card with the same rule the service uses (`app/bite_slug.py`):
+
+```js
+function biteSlug(title, biteId) {
+  let w = String(title || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+  if (w.length > 80) {
+    const cut = w.slice(0, 81);
+    w = (cut.includes("-") ? cut.slice(0, cut.lastIndexOf("-")) : cut.slice(0, 80)).replace(/^-+|-+$/g, "");
+  }
+  const id = String(biteId).toLowerCase().slice(0, 8);
+  return w ? `${w}-${id}` : id;
+}
+```
+
+| Where | What |
+|---|---|
+| Card link | `/bites/${biteSlug(bite.Title, bite.BiteId)}` |
+| After posting | the save answer's `BiteSlug` (also in the draft's `BitePost`, from the Title before edits) |
+| Bite page `/bites/[slug]` | a GUID: load it as before. Else, on the server, `GET {BITE_SERVICE}/v1/bite/slug/{slug}` → `BiteId`, then the backend's `GET /api/bites/{BiteId}`. `IsCanonical: false` (old or wrong words) → 301 to `Url`. Put `Url` in `<link rel="canonical">` |
+| Unknown slug | `404 bite_not_found`: show the page's "not found" |
+
+The last 8 characters are what finds the Bite, so a link with old words still opens. Words in any
+script are kept (a Hindi title keeps its Devanagari words, where article slugs drop them).
+
 `BITE_SERVICE` is `https://boncaiprodapi.boncnetwork.com/svm/bites` (staging:
 `https://boncaistageapi.boncnetwork.com/svm/bites`). The link looks the slug up only when it is
 clicked; with `?Redirect=false` it answers `{SourceType, SourceSlug, Url}` as JSON, for the app.
