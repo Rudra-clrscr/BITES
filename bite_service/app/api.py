@@ -31,6 +31,9 @@
     GET    /v1/bite/source/<sourcePostId> a Bite's "Read full article" link: redirects to the
                                          article's page on the site by its slug (the backend's
                                          Bite APIs send no slug), or with ?Redirect=false the slug
+    GET    /v1/bites/<biteId>            the backend's Bite details (GET /api/bites/<id>, asked
+                                         with the caller's own sign-in token) plus SourceSlug and
+                                         BiteSlug, which the backend's answer does not have
 
 Every JSON response is the company `ApiResponse<T>` envelope - `Success`, `Message`, `Data` -
 exactly as the moderation service sends it, with refusals carrying `Data.code`. The contract
@@ -50,6 +53,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
+import requests
 from flask import (Blueprint, Response, current_app, jsonify, redirect, request, send_from_directory,
                    stream_with_context)
 
@@ -87,7 +91,9 @@ _DEMO_ONLY = _ENGAGEMENT_MOCKS | _ADMIN_ENDPOINTS | {"bite.staging_status"}
 # need the token when one is set.
 _OPEN_ENDPOINTS = frozenset({"bite.root", "bite.health", "bite.ready", "bite.demo_page", "bite.demo_samples",
                              "bite.demo_length_js", "bite.bonc_page", "bite.docs_page",
-                             "bite.openapi_spec", "bite.source_link", "bite.bite_by_slug"}) | _ENGAGEMENT_MOCKS
+                             "bite.openapi_spec", "bite.source_link", "bite.bite_by_slug",
+                             # its Authorization is the member's BONC token, passed on to the backend
+                             "bite.bite_details"}) | _ENGAGEMENT_MOCKS
 
 log = logging.getLogger("bite.api")
 bp = Blueprint("bite", __name__)
@@ -413,6 +419,84 @@ def source_link(SourcePostId: str):  # noqa: N803 - the name the spec and the si
         return jsonify(_envelope({"SourcePostId": sid, "SourceType": kind, "SourceSlug": slug, "Url": url},
                                  "Source found."))
     return redirect(url, code=302)
+
+
+BACKEND_TIMEOUT_SEC = 15
+_PASSED_ON_HEADERS = ("Authorization", "Accept-Language")
+
+
+def _backend_get(url: str, **kwargs):
+    """GET on the BONC backend (a seam for the tests)."""
+    return requests.get(url, **kwargs)
+
+
+def _with_slugs(bite: dict) -> dict:
+    """The backend's Bite as it is, with BiteSlug after BiteId and SourceSlug after SourceType
+    (at the end when those keys are missing). A value the backend already sends is kept."""
+    slugs = {}
+    if not bite.get("BiteSlug"):
+        try:
+            slugs["BiteSlug"] = bite_slug(bite.get("Title"), bite.get("BiteId")) if bite.get("BiteId") else None
+        except ValueError:   # a BiteId that is not a GUID
+            slugs["BiteSlug"] = None
+    if not bite.get("SourceSlug"):
+        source = bite.get("SourcePostId")
+        try:
+            source = str(uuid.UUID(str(source))) if source else None
+        except ValueError:
+            source = None
+        slugs["SourceSlug"] = _source_slug(source) if source and bite.get("SourceType") != "Quick BONC" else None
+    after = {"BiteSlug": "BiteId", "SourceSlug": "SourceType"}
+    out: dict = {}
+    for key, value in bite.items():
+        if key in slugs:
+            continue
+        out[key] = value
+        for name, anchor in after.items():
+            if key == anchor and name in slugs:
+                out[name] = slugs.pop(name)
+    out.update(slugs)
+    return out
+
+
+@bp.get("/v1/bites/<BiteId>")
+def bite_details(BiteId: str):  # noqa: N803 - the name the spec and the site use
+    """The Bite details page's data: the backend's GET /api/bites/<id>, asked with the caller's
+    own Authorization (the member's BONC sign-in token, so IsLiked, IsSaved and IsMine are
+    theirs), answered as the backend answered, plus SourceSlug - the article's or network
+    article's slug, for "Read full article" - and BiteSlug. The backend's answer has neither and
+    its code is not ours (app/bite_slug.py). The backend's refusals (401, 404, ...) come back
+    unchanged; a slug that cannot be looked up is null and the Bite still comes back."""
+    try:
+        bite_id = str(uuid.UUID(BiteId))
+    except ValueError:
+        return _error(400, "invalid_field", "The Bite id must be a GUID (the BiteId).", field="BiteId")
+    base = _svc().settings.backend_url
+    if not base:
+        return _error(503, "backend_not_configured", "Bite details are off: BONC_BACKEND_URL is not set")
+    headers = {"Accept": "application/json"}
+    for name in _PASSED_ON_HEADERS:
+        if request.headers.get(name):
+            headers[name] = request.headers[name]
+    try:
+        r = _backend_get(f"{base}/api/bites/{bite_id}", params=list(request.args.items(multi=True)),
+                         headers=headers, timeout=BACKEND_TIMEOUT_SEC)
+    except requests.RequestException as e:
+        log.warning("bite details %s: backend %s", bite_id, type(e).__name__)
+        return _error(502, "backend_unavailable", "The BONC backend could not be reached. Try again.")
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):   # not the backend's JSON envelope: pass it on as it came
+        return Response(r.content, status=r.status_code,
+                        content_type=r.headers.get("Content-Type") or "text/plain; charset=utf-8")
+    if r.status_code == 200 and isinstance(body.get("Data"), dict):
+        body = {**body, "Data": _with_slugs(body["Data"])}
+    resp = jsonify(body)
+    resp.status_code = r.status_code
+    resp.headers["Cache-Control"] = "private, no-store"   # IsLiked, IsSaved, IsMine are the caller's
+    return resp
 
 
 @bp.get("/v1/bite/slug/<slug>")
