@@ -895,6 +895,61 @@ paths:
         "503":
           description: "`db_not_configured` or `unavailable`: the database is off or cannot be reached."
 
+  /v1/bites/{BiteId}:
+    get:
+      tags: [Bites]
+      summary: Bite details with the source's slug
+      description: |
+        The backend's `GET /api/bites/{id}` with two fields added: `SourceSlug` (the article's or
+        network article's slug, for "Read full article") and `BiteSlug` (the Bite's own address).
+        The backend's answer has neither. Call it **instead of** the backend's, with the same
+        `Authorization` header (the member's BONC sign-in token):
+
+        `https://boncaiprodapi.boncnetwork.com/svm/bites/v1/bites/{BiteId}`
+
+        - The token is passed on to the backend as it is, so `IsLiked`, `IsSaved` and `IsMine` are the
+          member's. The service does not check it itself.
+        - Every field the backend sends comes back unchanged. `BiteSlug` follows `BiteId`, and
+          `SourceSlug` follows `SourceType`.
+        - `SourceSlug` is `null` for a post (Quick BONC), a Bite made from scratch, or when the slug
+          cannot be looked up. The Bite still comes back.
+        - The backend's refusals (`401`, `404`, ...) come back as the backend sent them.
+      operationId: getBiteDetails
+      parameters:
+        - {name: BiteId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Authorization, in: header, required: false, schema: {type: string}, description: "`Bearer <the member's BONC sign-in token>`, passed on to the backend"}
+      responses:
+        "200":
+          description: The backend's answer with `BiteSlug` and `SourceSlug` added (trimmed here).
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: null
+                Data:
+                  BiteId: 79c6de2b-1475-441f-840d-76377b1ce756
+                  BiteSlug: pfizer-divi-s-laboratories-and-sun-pharma-are-breaking-raw-material-volatility-79c6de2b
+                  Title: Pfizer, Divi's Laboratories, and Sun Pharma Are breaking Raw Material Volatility
+                  SourcePostId: afddd598-8903-4cfe-a73c-bdb5a3c96e80
+                  SourceType: NetworkArticle
+                  SourceSlug: how-pfizer-divis-laboratories-and-sun-pharma-are-navigating-raw-material-volatil-787d2c4a
+                  SourceAuthor: Mihaana Personal care
+                  Views: 1
+                  Likes: 0
+                  IsLiked: false
+                  IsSaved: false
+                  IsMine: false
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: The backend's own refusal, unchanged (no token, or an expired one).
+          content:
+            application/json:
+              example: {Success: false, Message: "Unauthorized access :- the token is missing or invalid"}
+        "502":
+          description: "`backend_unavailable`: the BONC backend could not be reached."
+        "503":
+          description: "`backend_not_configured`: `BONC_BACKEND_URL` is not set on the server."
+
   /v1/bite/languages:
     get:
       tags: [Translation]

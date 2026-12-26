@@ -194,7 +194,7 @@ feed:
 |---|---|
 | `SourceType` | Where the source really is: `Article` (`dbo.Articles`), `NetworkArticle` (`dbo.NetworkArticles`; until 17 Dec these were stored as `Article`) or `Quick BONC` (a post). `null` for a Bite written from scratch. |
 | `SourcePostId` | The source's id. |
-| `SourceSlug` | The article's or network article's `Slug`, to open "Read full post" by its address. `null` for posts, which have no slug. Also in the draft's `BitePost` (since 24 Dec). Not stored: `dbo.Bites` has no slug column, and the backend's Bite APIs don't send one, so for a Bite read from the backend link to `GET /v1/bite/source/{SourcePostId}` (below). |
+| `SourceSlug` | The article's or network article's `Slug`, to open "Read full post" by its address. `null` for posts, which have no slug. Also in the draft's `BitePost` (since 24 Dec). Not stored: `dbo.Bites` has no slug column, and the backend's Bite APIs don't send one, so for the Bite detail page use `GET /v1/bites/{BiteId}` (below), and elsewhere link to `GET /v1/bite/source/{SourcePostId}`. |
 | `SourceAuthorId` | The source's writer, for "Originally by". |
 | `SourceLinked` | `true` when the source's own row now carries this `BiteId` (its `BiteId` column, and for an article also the `IsBite` / `Bites` fields the feed sends: see "Feed card" below). `false` for a Bite written from scratch, or while that column is not added yet. |
 
@@ -271,10 +271,14 @@ Building the save body from what is on screen:
 |---|---|
 | **Delete** (menu on the member's own card, `IsMine: true`) | `DELETE /v1/bite/draft/save/{BiteId}` |
 | Like, save, view, repost, comments, send | the backend's existing `/api/bites/...` endpoints: unchanged |
-| **Read full article** | `SourceSlug` when the Bite has it: `/article/{SourceSlug}` (`?source=network` for a `NetworkArticle`). A Bite from the backend's APIs has none: link to `{service}/v1/bite/source/{SourcePostId}`, which redirects to the right page when clicked |
+| **Bite detail page** | `GET {service}/v1/bites/{BiteId}` instead of the backend's `GET /api/bites/{BiteId}`, with the same `Authorization` header: the backend's answer unchanged, plus `SourceSlug` and `BiteSlug` (since 26 Dec) |
+| **Read full article** | `SourceSlug` when the Bite has it: `/article/{SourceSlug}` (`?source=network` for a `NetworkArticle`). A Bite from the backend's other APIs (the feed) has none: link to `{service}/v1/bite/source/{SourcePostId}`, which redirects to the right page when clicked |
 
 The backend's Bite APIs send `SourcePostId` but no slug, and the site's article page opens only by
-slug (`GET /api/NetworkArticle/GetArticle/{id}` answers "Article not found."). So:
+slug (`GET /api/NetworkArticle/GetArticle/{id}` answers "Article not found."). For the detail
+page, `GET /v1/bites/{BiteId}` passes the member's token on to the backend's `GET /api/bites/{id}`
+and adds the slug, so `IsLiked`, `IsSaved` and `IsMine` stay the member's and every other field
+is as the backend sent it. Anywhere else:
 
 ```
 href = bite.SourceSlug
