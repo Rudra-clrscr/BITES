@@ -66,12 +66,38 @@ def _claims(token: str) -> dict:
 
 
 class MemberAuth:
-    def __init__(self, backend_url: str, *, clock=time.monotonic, http=requests.get):
+    def __init__(self, backend_url: str, *, clock=time.monotonic, http=requests.get, post=requests.post):
         self.url = backend_url.rstrip("/") + "/api/userService/getUserDetail"
+        self.login_url = backend_url.rstrip("/") + "/api/userService/login"
         self.clock = clock
         self.http = http
+        self.post = post
         self._ok: dict[str, tuple[float, dict]] = {}
         self._lock = threading.Lock()
+
+    def login(self, email: str, password: str) -> dict:
+        """Sign in with the backend's own POST /api/userService/login, for the Bites admin page
+        (the backend does not let a browser on another domain call it). The email and password
+        are passed on once and never kept or logged. {"AuthToken", "ExpiresAt"}, or raises
+        InvalidToken (refused: wrong email or password) / AuthUnavailable."""
+        try:
+            r = self.post(self.login_url, json={"EmailId": email, "Password": password}, timeout=TIMEOUT_SEC,
+                          headers={"Accept": "application/json"})
+        except requests.RequestException as e:
+            raise AuthUnavailable(f"could not reach the BONC backend to sign in ({type(e).__name__})") from e
+        try:
+            body = r.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise AuthUnavailable(f"the BONC backend answered {r.status_code} to the sign-in, not in JSON")
+        data = body.get("Data") if isinstance(body.get("Data"), dict) else body
+        token = data.get("AuthToken") if isinstance(data, dict) else None
+        if body.get("Success") is False or not isinstance(token, str) or not token.strip():
+            if r.status_code >= 500:
+                raise AuthUnavailable(f"the BONC backend answered {r.status_code} to the sign-in")
+            raise InvalidToken(str(body.get("Message") or "The email or password is not right."))
+        return {"AuthToken": token.strip(), "ExpiresAt": data.get("TokenExpireDate")}
 
     def member(self, token: str) -> dict:
         """{"UserRowId", "Name", "Admin"} of the token's member, or raises InvalidToken /
@@ -80,7 +106,7 @@ class MemberAuth:
         if token.lower().startswith("bearer "):
             token = token[7:].strip()
         if not token:
-            raise InvalidToken("a BONC sign-in token is required to save a Bite")
+            raise InvalidToken("a BONC sign-in token is required: sign in to BONC")
         key = hashlib.sha256(token.encode()).hexdigest()
         now = self.clock()
         with self._lock:

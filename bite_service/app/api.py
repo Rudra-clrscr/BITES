@@ -34,6 +34,9 @@
     GET    /v1/bites/<biteId>            the backend's Bite details (GET /api/bites/<id>, asked
                                          with the caller's own sign-in token) plus SourceSlug and
                                          BiteSlug, which the backend's answer does not have
+    POST   /v1/bite/<biteId>/share       counts a share (the site's and app's Share button)
+    GET    /admin, /v1/bite/admin/...    the Bites admin module (app/bite_admin.py): statistics,
+                                         every Bite, remove; admins only
 
 Every JSON response is the company `ApiResponse<T>` envelope - `Success`, `Message`, `Data` -
 exactly as the moderation service sends it, with refusals carrying `Data.code`. The contract
@@ -49,6 +52,9 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import re
+import threading
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -57,6 +63,8 @@ import requests
 from flask import (Blueprint, Response, current_app, jsonify, redirect, request, send_from_directory,
                    stream_with_context)
 
+from app.bite_admin import (AUTHOR_SORTS, CHANNELS, NOTE_MAX, REASONS, REPEAT_OFFENDER_MIN, SORTS, STATUSES,
+                            AdminRefused, parse_days)
 from app.bite_post import bite_post
 from app.bite_slug import bite_slug, id_start
 from app.bite_store import SaveRefused, parse as parse_bite
@@ -94,6 +102,11 @@ _OPEN_ENDPOINTS = frozenset({"bite.root", "bite.health", "bite.ready", "bite.dem
                              "bite.openapi_spec", "bite.source_link", "bite.bite_by_slug",
                              # its Authorization is the member's BONC token, passed on to the backend
                              "bite.bite_details"}) | _ENGAGEMENT_MOCKS
+# The admin module and the Share button check the member's BONC sign-in themselves
+# (an admin's for the admin endpoints), which is stronger than the service token.
+_OPEN_ENDPOINTS |= frozenset({"bite.admin_page", "bite.admin_login", "bite.admin_me", "bite.admin_stats",
+                              "bite.admin_bites", "bite.admin_bite", "bite.admin_remove",
+                              "bite.admin_authors", "bite.admin_offenders", "bite.share_bite"})
 
 log = logging.getLogger("bite.api")
 bp = Blueprint("bite", __name__)
@@ -342,6 +355,288 @@ def delete_saved(bite_id: str):
         log.exception("bite delete: database write failed")
         return _error(503, "db_unavailable", f"the Bite could not be deleted ({type(e).__name__})")
     return jsonify(_envelope({"BiteId": bite_id}, "Bite deleted.")), 200
+
+
+# ------------------------------------------------------------------ Bites admin module
+# Members share Bites; admins - a BONC account with the Admin or SuperAdmin role - see the
+# statistics and every Bite, and remove Bites, on the /admin page or through these endpoints (app/bite_admin.py, db/bite_admin.sql).
+# All of them check the member's BONC sign-in themselves, so they need no service token.
+
+LOGIN_TRIES = 10            # admin sign-ins per address...
+LOGIN_WINDOW_SEC = 600      # ...per 10 minutes
+_login_tries: dict[str, list[float]] = {}
+_login_lock = threading.Lock()
+
+
+def _admin_data():
+    """(BiteAdmin, None) or (None, error): the module needs the database."""
+    svc = _svc()
+    if not svc.settings.db.configured or svc.admin is None:
+        return None, _error(503, "db_not_configured", "The Bites admin module is off: BITE_DB_SERVER, BITE_DB_NAME "
+                            "and BITE_DB_USER are not set")
+    return svc.admin, None
+
+
+def _require_admin():
+    """(BiteAdmin, member, None) for a signed-in admin, or (None, None, error)."""
+    data, err = _admin_data()
+    if err:
+        return None, None, err
+    member, err = _signed_in_member("The Bites admin module")
+    if err:
+        return None, None, err
+    if not member.get("Admin"):
+        return None, None, _error(403, "not_admin", "Only a BONC account with the Admin or SuperAdmin role may use "
+                                  "the Bites admin module.")
+    return data, member, None
+
+
+def _admin_answer(work, message):
+    """Run `work()` and answer with its result, or with the refusal / the database's failure."""
+    try:
+        data = work()
+    except AdminRefused as e:
+        return _error(e.status, e.code, e.message, **({"field": e.field} if e.field else {}))
+    except SaveRefused as e:
+        return _error(e.status, e.code, e.message)
+    except Exception as e:  # noqa: BLE001 - the database: never a stack trace to the caller
+        log.exception("bites admin: database call failed")
+        return _error(503, "db_unavailable", f"The database could not be reached ({type(e).__name__}). Try again.")
+    return jsonify(_envelope(data, message(data) if callable(message) else message)), 200
+
+
+def _bite_guid(value: str):
+    try:
+        return str(uuid.UUID(value)), None
+    except ValueError:
+        return None, _error(404, "bite_not_found", "Bite not found.")
+
+
+def _arg_int(name: str, default: int, low: int, high: int) -> int:
+    raw = request.args.get(name)
+    if raw in (None, ""):
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise AdminRefused(400, "invalid_field", f"{name} must be a whole number from {low} to {high}.", name)
+    if not low <= value <= high:
+        raise AdminRefused(400, "invalid_field", f"{name} must be a whole number from {low} to {high}.", name)
+    return value
+
+
+def _arg_choice(name: str, default: str, allowed: tuple) -> str:
+    value = (request.args.get(name) or default).strip().lower()
+    if value not in allowed:
+        raise AdminRefused(400, "invalid_field", f"{name} must be one of {', '.join(allowed)}.", name)
+    return value
+
+
+def _body_note(body: dict, name: str = "Note") -> str | None:
+    note = body.get(name)
+    if note is None:
+        return None
+    if not isinstance(note, str) or len(note.strip()) > NOTE_MAX:
+        raise AdminRefused(400, "invalid_field", f"{name} must be text of at most {NOTE_MAX} characters.", name)
+    return " ".join(note.split()) or None
+
+
+def _body_reason(body: dict) -> str:
+    reason = body.get("Reason")
+    reason = reason.strip().lower() if isinstance(reason, str) else ""
+    if reason not in REASONS:
+        raise AdminRefused(400, "invalid_field", f"Reason must be one of {', '.join(REASONS)}.", "Reason")
+    return reason
+
+
+@bp.post("/v1/bite/<BiteId>/share")
+def share_bite(BiteId: str):  # noqa: N803
+    """The site's and app's Share button: counts the share for "most shared". One per member,
+    Bite, channel and day, so clicking again doesn't add up. Answers the Bite's share count."""
+    bite_id, err = _bite_guid(BiteId)
+    if err:
+        return err
+    data, err = _admin_data()
+    if err:
+        return err
+    member, err = _signed_in_member("Counting a share")
+    if err:
+        return err
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+
+    def work():
+        channel = body.get("Channel") or "other"
+        channel = channel.strip().lower() if isinstance(channel, str) else ""
+        if channel not in CHANNELS:
+            raise AdminRefused(400, "invalid_field", f"Channel must be one of {', '.join(CHANNELS)}.", "Channel")
+        return data.share(bite_id, member["UserRowId"], channel)
+    return _admin_answer(work, lambda d: "Share counted." if d["Counted"] else "Already counted today.")
+
+
+@bp.post("/v1/bite/admin/login")
+def admin_login():
+    """The /admin page's sign-in: the BONC email and password go to the backend's own login
+    (a browser on this domain may not call it), and the token comes back only for an Admin
+    or SuperAdmin. The password is never kept or logged."""
+    svc = _svc()
+    if svc.members is None:
+        return _error(503, "auth_not_configured", "Signing in is off: BONC_BACKEND_URL is not set.")
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error(400, "invalid_json", "the request body must be a JSON object")
+    email, password = body.get("EmailId"), body.get("Password")
+    if not isinstance(email, str) or not email.strip() or len(email) > 200:
+        return _error(400, "invalid_field", "EmailId is required.", field="EmailId")
+    if not isinstance(password, str) or not password or len(password) > 200:
+        return _error(400, "invalid_field", "Password is required.", field="Password")
+    now = time.monotonic()
+    who = request.remote_addr or "?"
+    with _login_lock:
+        recent = [t for t in _login_tries.get(who, []) if now - t < LOGIN_WINDOW_SEC]
+        if len(recent) >= LOGIN_TRIES:
+            return _error(429, "too_many_sign_ins", "Too many sign-in attempts. Wait a few minutes and try again.",
+                          headers={"Retry-After": str(int(LOGIN_WINDOW_SEC - (now - recent[0])) + 1)})
+        _login_tries[who] = recent + [now]
+        if len(_login_tries) > 10_000:
+            _login_tries.clear()
+    try:
+        signed = svc.members.login(email.strip(), password)
+        member = svc.members.member(signed["AuthToken"])
+    except InvalidToken as e:
+        return _error(401, "sign_in_refused", str(e))
+    except AuthUnavailable as e:
+        log.warning("admin sign-in: %s", e)
+        return _error(503, "auth_unavailable", str(e))
+    if not member.get("Admin"):
+        log.warning("admin sign-in refused: %s is not an admin", member["UserRowId"])
+        return _error(403, "not_admin", "This BONC account is not an Admin or SuperAdmin.")
+    log.info("admin sign-in: %s", member["UserRowId"])
+    return jsonify(_envelope({"AuthToken": signed["AuthToken"], "ExpiresAt": signed.get("ExpiresAt"),
+                              "UserRowId": member["UserRowId"], "Name": member.get("Name")}, "Signed in.")), 200
+
+
+@bp.get("/v1/bite/admin/me")
+def admin_me():
+    """Whether the token is a signed-in admin's (the page checks this when it opens)."""
+    _, member, err = _require_admin()
+    if err:
+        return err
+    return jsonify(_envelope({"UserRowId": member["UserRowId"], "Name": member.get("Name"), "Admin": True},
+                             "Signed in as an admin.")), 200
+
+
+@bp.get("/v1/bite/admin/stats")
+def admin_stats():
+    """The dashboard: totals, Bites per day, languages, locations, top contributors, trending,
+    most shared / liked / viewed, and removed Bites. `Days`: 7, 30 (default), 90, 365 or
+    0 for all time."""
+    data, _, err = _require_admin()
+    if err:
+        return err
+    return _admin_answer(lambda: data.stats(parse_days(request.args.get("Days"))), "Bite statistics.")
+
+
+@bp.get("/v1/bite/admin/bites")
+def admin_bites():
+    """Every Bite, with its counts, language, status and reports: search, filter, sort, page."""
+    data, _, err = _require_admin()
+    if err:
+        return err
+
+    def work():
+        author = request.args.get("AuthorId")
+        if author:
+            try:
+                author = str(uuid.UUID(author))
+            except ValueError:
+                raise AdminRefused(400, "invalid_field", "AuthorId must be a GUID.", "AuthorId")
+        return data.bites(days=parse_days(request.args.get("Days"), default=0),
+                          status=_arg_choice("Status", "live", STATUSES),
+                          search=(request.args.get("Search") or "")[:200], author_id=author,
+                          language=(request.args.get("Language") or "").strip() or None,
+                          location=(request.args.get("Location") or "").strip()[:200] or None,
+                          sort=_arg_choice("Sort", "newest", SORTS), page=_arg_int("Page", 1, 1, 100_000),
+                          page_size=_arg_int("PageSize", 25, 1, 100))
+    return _admin_answer(work, lambda d: f"{d['Total']} Bites.")
+
+
+@bp.get("/v1/bite/admin/bites/<BiteId>")
+def admin_bite(BiteId: str):  # noqa: N803
+    """One Bite in full: its text and card, counts, shares by channel, who removed it and why (if
+    an admin did), recent comments, and its author's record."""
+    bite_id, err = _bite_guid(BiteId)
+    if err:
+        return err
+    data, _, err = _require_admin()
+    if err:
+        return err
+    site = _svc().settings.site_url
+
+    def work():
+        found = data.bite(bite_id)
+        found["Url"] = f"{site}/bites/{quote(found['Slug'], safe='-')}"
+        return found
+    return _admin_answer(work, "Bite details.")
+
+
+@bp.post("/v1/bite/admin/bites/<BiteId>/remove")
+def admin_remove(BiteId: str):  # noqa: N803
+    """Take a Bite down: hidden the backend's way (IsDeleted = 1), with who removed it and why
+    kept in dbo.BiteRemovals. The author's record counts it."""
+    bite_id, err = _bite_guid(BiteId)
+    if err:
+        return err
+    data, member, err = _require_admin()
+    if err:
+        return err
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    return _admin_answer(lambda: data.remove(bite_id, member["UserRowId"], _body_reason(body), _body_note(body)),
+                         "Bite removed.")
+
+
+@bp.get("/v1/bite/admin/authors")
+def admin_authors():
+    """Bites per member: how many, their reach, and how many an admin removed."""
+    data, _, err = _require_admin()
+    if err:
+        return err
+    return _admin_answer(lambda: data.authors(days=parse_days(request.args.get("Days"), default=0),
+                                              sort=_arg_choice("Sort", "bites", AUTHOR_SORTS),
+                                              search=(request.args.get("Search") or "")[:200],
+                                              page=_arg_int("Page", 1, 1, 100_000),
+                                              page_size=_arg_int("PageSize", 25, 1, 100)),
+                         lambda d: f"{d['Total']} members.")
+
+
+@bp.get("/v1/bite/admin/offenders")
+def admin_offenders():
+    """Repeat offenders: members with at least `Min` (default 2) Bites removed by an admin."""
+    data, _, err = _require_admin()
+    if err:
+        return err
+    return _admin_answer(lambda: data.offenders(_arg_int("Min", REPEAT_OFFENDER_MIN, 1, 1000)),
+                         lambda d: f"{d['Total']} repeat offenders.")
+
+
+_SAFE_ROOT = re.compile(r"^[A-Za-z0-9/_.-]*$")
+
+
+@bp.get("/admin")
+@bp.get("/admin/<path:name>")
+def admin_page(name: str = "index.html"):
+    """The Bites admin page. Always served (it holds nothing secret: everything on it comes from
+    the endpoints above, for a signed-in admin only)."""
+    if name != "index.html":
+        return send_from_directory(STATIC_DIR / "admin", name)
+    root = request.script_root if _SAFE_ROOT.match(request.script_root or "") else ""
+    page = (STATIC_DIR / "admin" / "index.html").read_text(encoding="utf-8").replace("__ROOT__", root)
+    resp = Response(page, mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
 
 
 def _queue(item, what: str, create: bool = False):
