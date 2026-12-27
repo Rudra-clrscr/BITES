@@ -388,6 +388,9 @@ _REFUSALS = {
     "bite_already_saved": (409, "This Bite has already been posted.", "BiteId"),
     # Two saves of one BiteId at the same moment: both pass the check, the key refuses the second.
     "PK_Bites": (409, "This Bite has already been posted.", "BiteId"),
+    # The admin module (app/bite_admin.py)
+    "admin_not_set_up": (503, "The Bites admin module is not set up on this database yet: run "
+                         "db/bite_admin.sql once in SSMS.", None),
 }
 _REFUSAL_CODES = {"PK_Bites": "bite_already_saved"}
 IDLE_RECONNECT_SEC = 300   # a connection unused this long is opened again rather than trusted

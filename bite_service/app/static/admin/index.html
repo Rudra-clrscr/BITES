@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>BONC Bites admin</title>
+<link rel="stylesheet" href="__ROOT__/admin/admin.css">
+</head>
+<body data-root="__ROOT__">
+
+<header class="top">
+  <div class="brand">
+    <span class="logo-word"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></span>
+    <span class="brand-title">Bites admin</span>
+  </div>
+  <div class="who" id="who" hidden>
+    <span id="whoName"></span>
+    <button class="btn ghost sm" id="signOut" type="button">Sign out</button>
+  </div>
+</header>
+
+<!-- ============================ sign in ============================ -->
+<main id="signIn" class="signin" hidden>
+  <form class="card signin-card" id="signInForm" autocomplete="on">
+    <h1>Sign in</h1>
+    <p class="muted">Use your BONC account. Only accounts with the Admin or SuperAdmin role can open the Bites admin.</p>
+    <label>Email <input type="email" id="email" autocomplete="username" required></label>
+    <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
+    <button class="btn primary wide" type="submit" id="signInBtn">Sign in</button>
+    <p class="error" id="signInError" role="alert" hidden></p>
+    <details class="token-way">
+      <summary>Signed in to BONC another way (OTP)? Use your sign-in token</summary>
+      <label>BONC sign-in token (AuthToken) <textarea id="tokenInput" rows="3" spellcheck="false"></textarea></label>
+      <button class="btn ghost wide" type="button" id="tokenBtn">Use this token</button>
+    </details>
+  </form>
+</main>
+
+<!-- ============================ the module ============================ -->
+<main id="app" class="app" hidden>
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" class="tab" data-tab="overview" aria-selected="true">Overview</button>
+    <button role="tab" class="tab" data-tab="bites" aria-selected="false">Bites</button>
+    <button role="tab" class="tab" data-tab="members" aria-selected="false">Members</button>
+  </nav>
+  <p class="error banner" id="appError" role="alert" hidden></p>
+
+  <!-- ---------------- overview ---------------- -->
+  <section id="tab-overview" class="panel">
+    <div class="filters" role="group" aria-label="Period">
+      <span class="filter-label">Period</span>
+      <div class="seg" id="period">
+        <button type="button" data-days="7">7 days</button>
+        <button type="button" data-days="30" aria-pressed="true">30 days</button>
+        <button type="button" data-days="90">90 days</button>
+        <button type="button" data-days="365">1 year</button>
+        <button type="button" data-days="0">All time</button>
+      </div>
+      <span class="muted small" id="periodNote"></span>
+    </div>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="card chart-card">
+      <div class="card-head">
+        <div>
+          <h2 id="perTitle">Bites posted per day</h2>
+          <p class="muted small">Every Bite posted in the period, including ones later deleted or removed.</p>
+        </div>
+        <button class="btn ghost sm" type="button" id="perTableBtn" aria-pressed="false">Show table</button>
+      </div>
+      <div class="chart" id="perChart"></div>
+      <div class="table-wrap" id="perTable" hidden></div>
+    </div>
+
+    <div class="grid2">
+      <div class="card"><h2>Languages</h2><p class="muted small">Told from each live Bite's text.</p><div id="langList"></div></div>
+      <div class="card"><h2>Locations</h2><p class="muted small">The place on the Bite, else the one on the author's profile.</p><div id="placeList"></div></div>
+      <div class="card"><h2>Top contributors</h2><p class="muted small">Most live Bites posted in the period.</p><div id="authorList"></div></div>
+      <div class="card"><h2>Trending</h2><p class="muted small" id="trendNote"></p><div id="trendList"></div></div>
+      <div class="card"><h2>Most shared</h2><p class="muted small">Shares plus reposts.</p><div id="sharedList"></div></div>
+      <div class="card"><h2>Most liked</h2><p class="muted small">&nbsp;</p><div id="likedList"></div></div>
+      <div class="card"><h2>Most viewed</h2><p class="muted small">&nbsp;</p><div id="viewedList"></div></div>
+    </div>
+  </section>
+
+  <!-- ---------------- bites ---------------- -->
+  <section id="tab-bites" class="panel" hidden>
+    <form class="filters wrap" id="biteFilters">
+      <input type="search" id="fSearch" placeholder="Title, author or Bite id" aria-label="Search">
+      <label class="inline">Status
+        <select id="fStatus">
+          <option value="live">Live</option>
+          <option value="removed">Removed by admin</option><option value="deleted">Deleted by author</option>
+          <option value="all">All</option>
+        </select></label>
+      <label class="inline">Language <select id="fLanguage"><option value="">Any</option></select></label>
+      <label class="inline">Location <input type="text" id="fLocation" placeholder="Any" size="14"></label>
+      <label class="inline">Posted
+        <select id="fDays"><option value="0">Any time</option><option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label>
+      <label class="inline">Sort
+        <select id="fSort">
+          <option value="newest">Newest</option><option value="oldest">Oldest</option><option value="views">Views</option>
+          <option value="likes">Likes</option><option value="comments">Comments</option><option value="shares">Shares</option>
+          <option value="trending">Trending</option>
+        </select></label>
+      <button class="btn primary sm" type="submit">Apply</button>
+      <button class="btn ghost sm" type="button" id="fClear">Clear</button>
+      <span class="chip" id="fAuthorChip" hidden></span>
+    </form>
+    <div class="card"><div class="table-wrap" id="biteTable"></div><div class="pager" id="bitePager"></div></div>
+  </section>
+
+  <!-- ---------------- members ---------------- -->
+  <section id="tab-members" class="panel" hidden>
+    <div class="card">
+      <h2>Repeat offenders</h2>
+      <p class="muted small">Members with 2 or more Bites removed by an admin.</p>
+      <div class="table-wrap" id="offenderTable"></div>
+    </div>
+    <form class="filters wrap" id="memberFilters">
+      <input type="search" id="mSearch" placeholder="Member name" aria-label="Search members">
+      <label class="inline">Posted
+        <select id="mDays"><option value="0">Any time</option><option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></label>
+      <label class="inline">Sort
+        <select id="mSort"><option value="bites">Bites</option><option value="views">Views</option><option value="likes">Likes</option>
+          <option value="shares">Shares</option><option value="removed">Removed</option>
+          <option value="latest">Latest Bite</option></select></label>
+      <button class="btn primary sm" type="submit">Apply</button>
+    </form>
+    <div class="card">
+      <h2>Bites per member</h2>
+      <div class="table-wrap" id="memberTable"></div><div class="pager" id="memberPager"></div>
+    </div>
+  </section>
+</main>
+
+<!-- ============================ one Bite ============================ -->
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" hidden>
+  <div class="drawer-head">
+    <h2 id="dTitle">Bite</h2>
+    <button class="btn ghost sm" type="button" id="dClose" aria-label="Close">Close</button>
+  </div>
+  <div class="drawer-body" id="dBody"></div>
+</aside>
+
+<div class="tooltip" id="tip" role="status" hidden></div>
+<script src="__ROOT__/admin/admin.js" defer></script>
+</body>
+</html>

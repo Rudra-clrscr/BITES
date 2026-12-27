@@ -51,6 +51,10 @@ tags:
     description: Translate a finished Bite into another language, on request
   - name: Length rule
   - name: Health
+  - name: Share
+    description: "The site's and app's Share button on a Bite (a signed-in member)."
+  - name: Bites admin
+    description: "The Bites admin module, open at **/admin**: statistics, every Bite, remove. Only a BONC account with the Admin or SuperAdmin role. Needs `db/bite_admin.sql` run once on the database."
   - name: Admin (demo only)
     description: "Served only when the server runs with `DEMO_PAGE=1` (the /bonc Admin tab); `404` otherwise."
   - name: Engagement mocks (demo only)
@@ -894,6 +898,248 @@ paths:
                 Data: {code: source_not_found, message: No live article or post has this id.}
         "503":
           description: "`db_not_configured` or `unavailable`: the database is off or cannot be reached."
+
+  /v1/bite/{BiteId}/share:
+    post:
+      tags: [Share]
+      summary: Count a share (the Share button)
+      description: |
+        Call it when a signed-in member shares a Bite (WhatsApp, LinkedIn, copy link...). It feeds
+        "most shared" in the Bites admin and answers the Bite's share count. Counted once per
+        member, Bite, channel and day, so repeated clicks don't add up (`Counted: false`).
+        `Channel`: `whatsapp`, `linkedin`, `x`, `facebook`, `telegram`, `email`, `copy_link`,
+        `other` (the default).
+      operationId: shareBite
+      parameters:
+        - {name: BiteId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                Channel: {type: string, enum: [whatsapp, linkedin, x, facebook, telegram, email, copy_link, other]}
+            example: {Channel: whatsapp}
+      responses:
+        "200":
+          description: The share, and the Bite's share count.
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: Share counted.
+                Data: {BiteId: 00affe31-0e5d-49bc-8db3-110e2e36ebde, Channel: whatsapp, Counted: true, Shares: 12}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {description: "`member_unauthorized`."}
+        "404": {description: "`bite_not_found`."}
+        "503": {description: "`admin_not_set_up`, `db_unavailable` or `auth_unavailable`."}
+
+  /v1/bite/admin/login:
+    post:
+      tags: [Bites admin]
+      summary: Sign in to the Bites admin
+      description: |
+        The `/admin` page's sign-in. The BONC email and password go to the backend's own
+        `POST /api/userService/login` (a browser on this domain may not call it), and the token
+        comes back only for an account with the **Admin** or **SuperAdmin** role. The password is
+        never kept or logged. 10 tries per address per 10 minutes (`429`).
+        Every other admin endpoint takes that token in `X-Bonc-Token`.
+      operationId: adminLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [EmailId, Password]
+              properties:
+                EmailId: {type: string}
+                Password: {type: string, format: password}
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: Signed in.
+                Data: {AuthToken: "eyJhbGciOi...", ExpiresAt: "2026-12-26T09:00:00", UserRowId: 3f1e..., Name: Asha Rao}
+        "401": {description: "`sign_in_refused`: wrong email or password (the backend's message)."}
+        "403": {description: "`not_admin`: the account is not an Admin or SuperAdmin."}
+        "429": {description: "`too_many_sign_ins`."}
+        "503": {description: "`auth_unavailable` or `auth_not_configured`."}
+
+  /v1/bite/admin/me:
+    get:
+      tags: [Bites admin]
+      summary: Check the admin's sign-in
+      operationId: adminMe
+      parameters:
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        "200": {description: "The admin: `{UserRowId, Name, Admin: true}`."}
+        "401": {description: "`member_unauthorized`."}
+        "403": {description: "`not_admin`."}
+
+  /v1/bite/admin/stats:
+    get:
+      tags: [Bites admin]
+      summary: The dashboard's numbers
+      description: |
+        For Bites posted in the period (`Days`: 7, 30 (default), 90, 365, or 0 for all time):
+
+        - `Totals`: Bites posted / live / removed by an admin / deleted by their author, members
+          posting, and the live Bites' views, likes, saves, comments, reposts and shares; plus
+          `RepeatOffenders` (members with 2+ Bites removed, all time).
+        - `PerPeriod`: Bites posted per day (per month for all time).
+        - `Languages` (told from each Bite's text), `Locations` (the place on the Bite, else the
+          one on the author's profile - `FromProfile` counts those; top 20, `LocationsOther`,
+          `LocationsNotGiven`, `LocationsFromProfile`), `TopContributors`.
+        - `Trending`: the most activity in the period, weighted (`TrendingWeights`): like 3,
+          comment 4, repost 5, share 5, save 2, member who viewed 1.
+        - `MostShared` (shares + reposts), `MostLiked`, `MostViewed`: top 10 each.
+
+        Numbers are at most 30 seconds old.
+      operationId: adminStats
+      parameters:
+        - {name: Days, in: query, schema: {type: integer, enum: [7, 30, 90, 365, 0], default: 30}}
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The statistics.
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: Bite statistics.
+                Data:
+                  Range: {Days: 30, Since: "2026-11-25T12:00:00Z", Until: "2026-12-25T12:00:00Z"}
+                  Totals: {Posted: 57, Live: 56, Removed: 1, DeletedByAuthor: 0, Authors: 8, Views: 8512, Likes: 1017,
+                           Saves: 0, Comments: 175, Reposts: 81, Shares: 2, RepeatOffenders: 1}
+                  AllTime: {Live: 64, Authors: 8}
+                  PerPeriod: {Unit: day, Points: [{Period: "2026-12-24", Bites: 3}, {Period: "2026-12-25", Bites: 5}]}
+                  Languages: [{Code: en, Name: English, Bites: 46, Percent: 82.1}, {Code: hi, Name: Hindi, Bites: 10, Percent: 17.9}]
+                  Locations: [{Location: "Indore, Madhya Pradesh", Bites: 8, FromProfile: 3}]
+                  LocationsNotGiven: 18
+                  LocationsOther: 0
+                  LocationsFromProfile: 3
+                  TopContributors: [{AuthorId: 3f1e..., Name: Karan S, Bites: 10, Views: 1854, Likes: 290, Shares: 19, Comments: 35}]
+                  Trending: [{BiteId: 00affe31-..., Title: Greenpack opens second plant, Score: 27, Activity: {Likes: 9, Saves: 0, Reposts: 0, Comments: 0, Viewers: 0, Shares: 0}}]
+                  MostShared: []
+                  MostLiked: []
+                  MostViewed: []
+                  TrendingWeights: {Likes: 3, Saves: 2, Reposts: 5, Shares: 5, Comments: 4, Viewers: 1}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {description: "`member_unauthorized`."}
+        "403": {description: "`not_admin`."}
+        "503": {description: "`admin_not_set_up` (run db/bite_admin.sql), `db_not_configured` or `db_unavailable`."}
+
+  /v1/bite/admin/bites:
+    get:
+      tags: [Bites admin]
+      summary: Every Bite - search, filter, sort, page
+      operationId: adminBites
+      parameters:
+        - {name: Search, in: query, schema: {type: string}, description: "In the title or the author's name, or the start of the BiteId."}
+        - {name: Status, in: query, schema: {type: string, enum: [live, removed, deleted, all], default: live}, description: "`removed`: by an admin; `deleted`: by the author."}
+        - {name: AuthorId, in: query, schema: {type: string, format: uuid}}
+        - {name: Language, in: query, schema: {type: string}, description: "A code of GET /v1/bite/languages, or `other`."}
+        - {name: Location, in: query, schema: {type: string}, description: "The place on the Bite, else on the author's profile (any case), or `none`."}
+        - {name: Days, in: query, schema: {type: integer, enum: [7, 30, 90, 365, 0], default: 0}, description: "Posted in the last N days; 0 = any time."}
+        - {name: Sort, in: query, schema: {type: string, enum: [newest, oldest, views, likes, comments, reposts, shares, trending], default: newest}}
+        - {name: Page, in: query, schema: {type: integer, default: 1}}
+        - {name: PageSize, in: query, schema: {type: integer, default: 25, maximum: 100}}
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: "`{Items, Total, Page, PageSize}`. Each item: BiteId, Title, Slug, AuthorId, AuthorName, Location (on the Bite), AuthorLocation (on the author's profile), Place (the one that counts), Language, LanguageName, SourceType, Status, CreatedAt, DeletedAt, Views, Likes, Saves, Comments, Reposts, Shares."
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {description: "`not_admin`."}
+
+  /v1/bite/admin/bites/{BiteId}:
+    get:
+      tags: [Bites admin]
+      summary: One Bite in full
+      description: |
+        The Bite's text and card, counts, `SharesByChannel`, `Removal` (who removed it, why and
+        when; null unless an admin removed it), the last 50 comments, its `Url` on the site, and
+        its author (`Author`: Name, Location on their profile, Bites, Removed, RepeatOffender).
+      operationId: adminBite
+      parameters:
+        - {name: BiteId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        "200": {description: The Bite.}
+        "403": {description: "`not_admin`."}
+        "404": {description: "`bite_not_found`."}
+
+  /v1/bite/admin/bites/{BiteId}/remove:
+    post:
+      tags: [Bites admin]
+      summary: Remove a Bite
+      description: |
+        Takes the Bite down the backend's way (`IsDeleted = 1`, as when its author deletes it: it
+        disappears from BONC everywhere) and records who removed it and why. It counts against
+        the author ("repeat offenders").
+      operationId: adminRemoveBite
+      parameters:
+        - {name: BiteId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Reason]
+              properties:
+                Reason: {type: string, enum: [spam, abusive, misleading, adult, violent, copyright, other]}
+                Note: {type: string, maxLength: 500, nullable: true}
+            example: {Reason: misleading, Note: Health misinformation}
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              example: {Success: true, Message: Bite removed., Data: {BiteId: 00affe31-..., Status: removed, Reason: misleading}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {description: "`not_admin`."}
+        "404": {description: "`bite_not_found`: unknown, or already deleted."}
+
+  /v1/bite/admin/authors:
+    get:
+      tags: [Bites admin]
+      summary: Bites per member
+      description: |
+        Per member: live Bites, removed, deleted by them, views, likes, comments, reposts,
+        shares, languages and their latest Bite. `Days` counts only Bites
+        posted in that period.
+      operationId: adminAuthors
+      parameters:
+        - {name: Search, in: query, schema: {type: string}}
+        - {name: Days, in: query, schema: {type: integer, enum: [7, 30, 90, 365, 0], default: 0}}
+        - {name: Sort, in: query, schema: {type: string, enum: [bites, views, likes, shares, removed, latest], default: bites}}
+        - {name: Page, in: query, schema: {type: integer, default: 1}}
+        - {name: PageSize, in: query, schema: {type: integer, default: 25, maximum: 100}}
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        "200": {description: "`{Items, Total, Page, PageSize}`."}
+        "403": {description: "`not_admin`."}
+
+  /v1/bite/admin/offenders:
+    get:
+      tags: [Bites admin]
+      summary: Repeat offenders
+      description: |
+        Members with at least `Min` (default 2) Bites removed by an admin.
+      operationId: adminOffenders
+      parameters:
+        - {name: Min, in: query, schema: {type: integer, default: 2}}
+        - {name: X-Bonc-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        "200": {description: "`{Items, Total, Min}` - items as in Bites per member."}
+        "403": {description: "`not_admin`."}
 
   /v1/bites/{BiteId}:
     get:

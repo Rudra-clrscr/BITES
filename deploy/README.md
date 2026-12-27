@@ -200,7 +200,7 @@ sudo docker compose -f deploy/docker-compose.yml logs -f bite-api
 
 `/ready` answers 503 when Ollama is down or doesn't have the Bite model.
 
-nginx passes on only `/v1/bite/`, `/ready` and `/health`. It doesn't buffer, so the SSE preview
+nginx passes on only `/v1/bite/`, `/docs`, `/admin` (the Bites admin page), `/ready` and `/health`. It doesn't buffer, so the SSE preview
 streams, and it waits up to 900 s, enough for `"Wait": true` behind a queue. Ollama's port is
 never published. To limit HTTPS to the .NET server, replace the `Nginx Full` firewall rule that
 `setup.sh` adds:

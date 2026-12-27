@@ -205,6 +205,21 @@ Show the translation as a draft before it replaces anything.
 | `DELETE /v1/bite/draft/save/{biteId}` | Deletes a saved Bite the backend's way: hidden (`IsDeleted = 1`, `DeletedAt`), not removed. Only its author or an `Admin`/`SuperAdmin`, with `X-Bonc-Token`. `403` "Only the author can delete this Bite.", `404` "Bite not found." | When the author deletes their Bite. |
 | `POST /v1/bite/measure` | Applies the length rule to a `Headline` and `Summary`, and optionally to `Hashtags`: length, limit, read time and whether they are OK. | For the .NET team to cross-check their own length check while building it. **Not on the save path**: the .NET server must check 750/80 itself, so saving still works when the model server is down. |
 
+### Share and the Bites admin (production)
+
+Details and code for the site and app: [BITE_ADMIN.md](BITE_ADMIN.md). Needs `db/bite_admin.sql`
+run once on the database (`503 admin_not_set_up` before that).
+
+| Endpoint | What it does | When to call it |
+|---|---|---|
+| `POST /v1/bite/{biteId}/share` | Counts a share: `{"Channel": "whatsapp" \| "linkedin" \| "x" \| "facebook" \| "telegram" \| "email" \| "copy_link" \| "other"}`, with `X-Bonc-Token`. Once per member, Bite, channel and day. Answers the Bite's `Shares`. | The Share button, when the member picks where to share. |
+| `GET /admin` | The Bites admin page: statistics, every Bite, members, removing Bites. Sign in with a BONC Admin or SuperAdmin account. | BONC's admins, in a browser. |
+| `POST /v1/bite/admin/login`, `GET /v1/bite/admin/me` | The page's sign-in (through the backend's login) and its check. | The page. |
+| `GET /v1/bite/admin/stats?Days=` | Totals, Bites per day, languages, locations, top contributors, trending, most shared / liked / viewed, removed Bites, repeat offenders. | The page's Overview. |
+| `GET /v1/bite/admin/bites`, `GET /v1/bite/admin/bites/{biteId}` | Every Bite (search, filter, sort, page); one Bite in full with its comments and, if removed, who removed it and why. | The page's Bites tab and Bite panel. |
+| `POST /v1/bite/admin/bites/{biteId}/remove` | Remove a Bite (hidden like the author's delete; who and why kept in `dbo.BiteRemovals`). | The Bite panel's Remove button. |
+| `GET /v1/bite/admin/authors`, `/offenders` | Bites per member; repeat offenders (2+ Bites removed). | The page's Members tab. |
+
 ### Health and documentation (production, always open)
 
 | Method and path | Use |

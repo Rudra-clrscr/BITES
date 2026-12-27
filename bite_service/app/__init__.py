@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from app.bite_admin import BiteAdmin
 from app.bite_alerts import AlertWatcher
 from app.bite_store import BiteStore
 from app.config import Settings
@@ -27,6 +28,7 @@ class BiteService:
     store: BiteStore | None = None      # POST /v1/bite/draft/save: None until the database is set
     members: MemberAuth | None = None   # who a sign-in token belongs to: None without BONC_BACKEND_URL
     alerts: AlertWatcher | None = None  # Bite alerts in the bell: None unless BITE_ALERTS=1
+    admin: BiteAdmin | None = None      # the Bites admin module (/admin): None until the database is set
 
 
 def create_app(settings: Settings | None = None, client: LlmClient | None = None,
@@ -46,7 +48,8 @@ def create_app(settings: Settings | None = None, client: LlmClient | None = None
     app.extensions["bite"] = BiteService(
         settings, client, summarizer, queue, engagement,
         store=BiteStore(settings.db) if settings.db.configured else None,
-        members=MemberAuth(settings.backend_url) if settings.backend_url else None)
+        members=MemberAuth(settings.backend_url) if settings.backend_url else None,
+        admin=BiteAdmin(settings.db) if settings.db.configured else None)
 
     store = app.extensions["bite"].store
     if store is not None and start_worker:
