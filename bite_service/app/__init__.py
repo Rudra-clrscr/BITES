@@ -15,6 +15,7 @@ from app.engagement import EngagementStore
 from app.jobs import JobQueue
 from app.llm import LlamaServerClient, LlmClient
 from app.member_auth import MemberAuth
+from app.notifications import Notifications
 from app.summarizer import Summarizer
 
 
@@ -29,6 +30,7 @@ class BiteService:
     members: MemberAuth | None = None   # who a sign-in token belongs to: None without BONC_BACKEND_URL
     alerts: AlertWatcher | None = None  # Bite alerts in the bell: None unless BITE_ALERTS=1
     admin: BiteAdmin | None = None      # the Bites admin module (/admin): None until the database is set
+    notifications: Notifications | None = None   # a member's notifications: None until the database is set
 
 
 def create_app(settings: Settings | None = None, client: LlmClient | None = None,
@@ -49,7 +51,8 @@ def create_app(settings: Settings | None = None, client: LlmClient | None = None
         settings, client, summarizer, queue, engagement,
         store=BiteStore(settings.db) if settings.db.configured else None,
         members=MemberAuth(settings.backend_url) if settings.backend_url else None,
-        admin=BiteAdmin(settings.db) if settings.db.configured else None)
+        admin=BiteAdmin(settings.db) if settings.db.configured else None,
+        notifications=Notifications(settings.db) if settings.db.configured else None)
 
     store = app.extensions["bite"].store
     if store is not None and start_worker:

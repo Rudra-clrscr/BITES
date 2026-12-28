@@ -35,6 +35,9 @@
                                          with the caller's own sign-in token) plus SourceSlug and
                                          BiteSlug, which the backend's answer does not have
     POST   /v1/bite/<biteId>/share       counts a share (the site's and app's Share button)
+    GET    /v1/notifications[/unread-count], POST /v1/notifications/read: the signed-in member's
+                                         notifications, every type in dbo.Notifications, for the
+                                         BONC.me Alerts tab (app/notifications.py)
     GET    /admin, /v1/bite/admin/...    the Bites admin module (app/bite_admin.py): statistics,
                                          every Bite, remove; admins only
 
@@ -69,6 +72,11 @@ from app.bite_post import bite_post
 from app.bite_slug import bite_slug, id_start
 from app.bite_store import SaveRefused, parse as parse_bite
 from app.member_auth import AuthUnavailable, InvalidToken
+from app.notifications import MARK_MAX as NOTIFICATION_MARK_MAX
+from app.notifications import PAGE_SIZE as NOTIFICATION_PAGE_SIZE
+from app.notifications import PAGE_SIZE_MAX as NOTIFICATION_PAGE_SIZE_MAX
+from app.notifications import TYPE_MAX_CHARS as NOTIFICATION_TYPE_MAX_CHARS
+from app.notifications import TYPES_MAX as NOTIFICATION_TYPES_MAX
 from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
 from app.hashtags import HASHTAG_MAX_CHARS, MAX_HASHTAGS
 from app.hashtags import check as check_hashtags
@@ -107,6 +115,8 @@ _OPEN_ENDPOINTS = frozenset({"bite.root", "bite.health", "bite.ready", "bite.dem
 _OPEN_ENDPOINTS |= frozenset({"bite.admin_page", "bite.admin_login", "bite.admin_me", "bite.admin_stats",
                               "bite.admin_bites", "bite.admin_bite", "bite.admin_remove",
                               "bite.admin_authors", "bite.admin_offenders", "bite.share_bite"})
+# A member's notifications: the member's own sign-in token says whose (app/notifications.py).
+_OPEN_ENDPOINTS |= frozenset({"bite.my_notifications", "bite.my_unread_count", "bite.mark_notifications_read"})
 
 log = logging.getLogger("bite.api")
 bp = Blueprint("bite", __name__)
@@ -355,6 +365,102 @@ def delete_saved(bite_id: str):
         log.exception("bite delete: database write failed")
         return _error(503, "db_unavailable", f"the Bite could not be deleted ({type(e).__name__})")
     return jsonify(_envelope({"BiteId": bite_id}, "Bite deleted.")), 200
+
+
+# ------------------------------------------------------------------ a member's notifications
+# The BONC.me Alerts tab (app/notifications.py): every row of the signed-in member's in
+# dbo.Notifications - the backend's GET /api/Job/getMyNotifications lists only Job and digest
+# types. The member's own BONC sign-in token says whose; no service token.
+
+def _member_notifications():
+    """(Notifications, member, None) or (None, None, error)."""
+    svc = _svc()
+    if not svc.settings.db.configured or svc.notifications is None:
+        return None, None, _error(503, "db_not_configured", "Notifications are off: BITE_DB_SERVER, BITE_DB_NAME "
+                                  "and BITE_DB_USER are not set")
+    member, err = _signed_in_member("Reading notifications")
+    if err:
+        return None, None, err
+    return svc.notifications, member, None
+
+
+def _private(resp):
+    """A member's own notifications: never kept by a cache or proxy."""
+    resp, status = resp if isinstance(resp, tuple) else (resp, None)
+    resp.headers["Cache-Control"] = "private, no-store"
+    return (resp, status) if status is not None else resp
+
+
+def _arg_flag(name: str) -> bool:
+    raw = (request.args.get(name) or "").strip().lower()
+    if raw in ("", "0", "false", "no"):
+        return False
+    if raw in ("1", "true", "yes"):
+        return True
+    raise AdminRefused(400, "invalid_field", f"{name} must be true or false.", name)
+
+
+def _arg_types() -> tuple[str, ...]:
+    raw = request.args.get("Types") or ""
+    types = tuple(dict.fromkeys(t.strip() for t in raw.split(",") if t.strip()))
+    if len(types) > NOTIFICATION_TYPES_MAX or any(len(t) > NOTIFICATION_TYPE_MAX_CHARS for t in types):
+        raise AdminRefused(400, "invalid_field", f"Types takes at most {NOTIFICATION_TYPES_MAX} types, comma "
+                           f"separated, each at most {NOTIFICATION_TYPE_MAX_CHARS} characters.", "Types")
+    return types
+
+
+@bp.get("/v1/notifications")
+def my_notifications():
+    """The member's notifications, newest first: every type in dbo.Notifications (likes,
+    comments, mentions, Bite alerts, follows, digests...). Page, PageSize (at most 50),
+    UnreadOnly, Types (comma separated). UnreadCount is always all unread, for the badge."""
+    data, member, err = _member_notifications()
+    if err:
+        return _private(err)
+
+    def work():
+        return data.list(member["UserRowId"], page=_arg_int("Page", 1, 1, 100_000),
+                         page_size=_arg_int("PageSize", NOTIFICATION_PAGE_SIZE, 1, NOTIFICATION_PAGE_SIZE_MAX),
+                         unread_only=_arg_flag("UnreadOnly"), types=_arg_types())
+    return _private(_admin_answer(work, lambda d: f"{len(d['Items'])} of {d['Total']} notifications."))
+
+
+@bp.get("/v1/notifications/unread-count")
+def my_unread_count():
+    """How many of the member's notifications are unread, for the badge."""
+    data, member, err = _member_notifications()
+    if err:
+        return _private(err)
+    return _private(_admin_answer(lambda: data.unread_count(member["UserRowId"]), "Unread count."))
+
+
+@bp.post("/v1/notifications/read")
+def mark_notifications_read():
+    """Mark the member's notifications read: {"NotificationIds": [...]} (at most 100), or
+    {"All": true}. Only the member's own rows change; ids of others' rows, or already read,
+    are skipped. Answers how many were marked and the unread count left."""
+    data, member, err = _member_notifications()
+    if err:
+        return _private(err)
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+
+    def work():
+        ids = body.get("NotificationIds")
+        if body.get("All") is True and ids is None:
+            return data.mark_read(member["UserRowId"])
+        if "All" in body or not isinstance(ids, list) or not 1 <= len(ids) <= NOTIFICATION_MARK_MAX:
+            raise AdminRefused(400, "invalid_field", f'Send "NotificationIds": a list of 1 to {NOTIFICATION_MARK_MAX} '
+                               'ids, or "All": true.', "NotificationIds")
+        guids = []
+        for i in ids:
+            try:
+                guids.append(str(uuid.UUID(i)))
+            except (ValueError, TypeError, AttributeError):
+                raise AdminRefused(400, "invalid_field", "Every NotificationId must be a GUID.",
+                                   "NotificationIds") from None
+        return data.mark_read(member["UserRowId"], tuple(dict.fromkeys(guids)))
+    return _private(_admin_answer(work, lambda d: f"{d['Marked']} marked read."))
 
 
 # ------------------------------------------------------------------ Bites admin module
@@ -1371,6 +1477,9 @@ def ready():
         "queue": svc.queue.stats(),
         # Fails OPEN when SERVICE_TOKEN is unset - a deploy check must see "enforced".
         "service_auth": "enforced" if svc.settings.service_token else "open",
+        # Whether this server adds the Bite alerts (BITE_ALERTS=1, app/bite_alerts.py)
+        "bite_alerts": ("off" if svc.alerts is None else
+                        {"status": "failing" if svc.alerts.last_error else "on", "added": dict(svc.alerts.sent)}),
     }
     if not model_ok:
         return jsonify(_envelope({"status": "not_ready", **body}, "Model server not ready.", success=False)), 503
