@@ -391,6 +391,9 @@ _REFUSALS = {
     # The admin module (app/bite_admin.py)
     "admin_not_set_up": (503, "The Bites admin module is not set up on this database yet: run "
                          "db/bite_admin.sql once in SSMS.", None),
+    # Marking notifications read (app/notifications.py)
+    "notifications_not_set_up": (503, "Marking notifications as read is not set up on this database yet: run "
+                                 "db/bite_notifications.sql once in SSMS.", None),
 }
 _REFUSAL_CODES = {"PK_Bites": "bite_already_saved"}
 IDLE_RECONNECT_SEC = 300   # a connection unused this long is opened again rather than trusted

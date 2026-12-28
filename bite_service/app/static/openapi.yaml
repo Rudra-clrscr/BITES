@@ -25,9 +25,11 @@ info:
     **One Bite at a time:** the model writes one Bite at a time; others wait in a queue of up
     to 20 (then `503 queue_full`, with `Retry-After`).
 
-    **Bite alerts** (since 23 Dec 2026) have no endpoint here. This service adds them to the BONC
-    notifications (`dbo.Notifications`), so they arrive like every other notification, through
-    the backend's `GET /api/Job/getMyNotifications`:
+    **Bite alerts** (since 23 Dec 2026): this service adds them to the BONC notifications
+    (`dbo.Notifications`), in the same format as every other notification. List them with
+    **`GET /v1/notifications`** (tag Notifications), which returns every type of the member's;
+    the backend's `GET /api/Job/getMyNotifications` returns Job and digest types only. What the
+    app and site need to handle: `doc/BITE_ALERTS_FOR_APPS.md`.
 
     | Alert | `NotificationType` | Title |
     |---|---|---|
@@ -37,7 +39,7 @@ info:
     | Someone mentioned you in a Bite | `TagMention` | {Name} mentioned you in a Bite |
 
     Every one has `EntityType: "Bite"` and `EntityId` = the BiteId: tapping it opens
-    `GET /api/bites/{EntityId}`. `ActorUserRowId` is who did it (none for milestones); `Body` is the
+    `GET /v1/bites/{EntityId}`. `ActorUserRowId` is who did it (none for milestones); `Body` is the
     Bite's title, or the comment for a comment like. A mention alert is sent when the Bite is saved
     with `MentionUserIds` (`POST /v1/bite/draft/save`). Comments and reposts on Bites are notified by
     the backend, as before. No phone push: they appear in the notification list.
@@ -53,6 +55,8 @@ tags:
   - name: Health
   - name: Share
     description: "The site's and app's Share button on a Bite (a signed-in member)."
+  - name: Notifications
+    description: "The signed-in member's notifications, every type in `dbo.Notifications` (the BONC.me Alerts tab). Send the member's BONC sign-in token as `Authorization: Bearer <token>`."
   - name: Bites admin
     description: "The Bites admin module, open at **/admin**: statistics, every Bite, remove. Only a BONC account with the Admin or SuperAdmin role. Needs `db/bite_admin.sql` run once on the database."
   - name: Admin (demo only)
@@ -934,6 +938,123 @@ paths:
         "401": {description: "`member_unauthorized`."}
         "404": {description: "`bite_not_found`."}
         "503": {description: "`admin_not_set_up`, `db_unavailable` or `auth_unavailable`."}
+
+  /v1/notifications:
+    get:
+      tags: [Notifications]
+      summary: The member's notifications, newest first
+      description: |
+        Every notification of the signed-in member's in `dbo.Notifications`, of every type: likes,
+        comments, mentions, reposts, the Bite alerts (`PostLike`, `BiteCommentLike`,
+        `BiteViewMilestone`, `TagMention` on a Bite), connection requests, follows, digests... The
+        backend's `GET /api/Job/getMyNotifications` returns only Job and digest types.
+
+        - `Authorization: Bearer <the member's BONC sign-in token>` says whose. (On a server with
+          `SERVICE_TOKEN` set, send the member's token as `X-Bonc-Token`.)
+        - `UnreadCount` is always every unread notification of the member's, for the badge, whatever
+          the filters. `Total` is the number matching the filters.
+        - `ActorUserRowId` / `ActorName`: who did it; `null` for alerts with no actor
+          (`BiteViewMilestone`, digests).
+        - Where a tap goes: `EntityType` + `EntityId` (`Bite`: `GET /v1/bites/{EntityId}`).
+      operationId: listMyNotifications
+      parameters:
+        - {name: Page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+        - {name: PageSize, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {name: UnreadOnly, in: query, schema: {type: boolean, default: false}}
+        - {name: Types, in: query, description: "Only these `NotificationType`s, comma separated (at most 20).", schema: {type: string}, example: "PostLike,BiteCommentLike,BiteViewMilestone,TagMention"}
+        - {name: Authorization, in: header, required: true, schema: {type: string}, description: "`Bearer <the member's BONC sign-in token>`"}
+      responses:
+        "200":
+          description: One page of notifications, and the counts.
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: 2 of 271 notifications.
+                Data:
+                  Items:
+                    - NotificationId: 61a05651-b6ee-463e-ad6e-1e2737310c63
+                      NotificationType: PostLike
+                      Category: Composite
+                      EntityType: Bite
+                      EntityId: ecf64a86-d1e8-42e0-88d4-0a2268f6502d
+                      Title: Asha Verma liked your Bite
+                      Body: "Jin Jiji India Gin: Premium Craft Spirit"
+                      ActorUserRowId: 5b0e2f9c-3f7a-4c1e-9d42-8a6c1e0b7d13
+                      ActorName: Asha Verma
+                      IsRead: false
+                      ReadAt: null
+                      CreatedAt: "2026-12-23T15:43:22.625Z"
+                    - NotificationId: 0c5d7a3e-91b2-4f6e-b0a8-2d4c6e8f1a3b
+                      NotificationType: BiteViewMilestone
+                      Category: Single
+                      EntityType: Bite
+                      EntityId: ecf64a86-d1e8-42e0-88d4-0a2268f6502d
+                      Title: 50 people viewed your Bite!
+                      Body: "Jin Jiji India Gin: Premium Craft Spirit"
+                      ActorUserRowId: null
+                      ActorName: null
+                      IsRead: true
+                      ReadAt: "2026-12-23T16:02:10.000Z"
+                      CreatedAt: "2026-12-23T15:40:05.118Z"
+                  Page: 1
+                  PageSize: 2
+                  Total: 271
+                  HasMore: true
+                  UnreadCount: 270
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {description: "`member_unauthorized`: no sign-in token, or one the backend refuses."}
+        "503": {description: "`db_not_configured`, `db_unavailable` or `auth_unavailable`."}
+
+  /v1/notifications/unread-count:
+    get:
+      tags: [Notifications]
+      summary: How many of the member's notifications are unread
+      operationId: getMyUnreadNotificationCount
+      parameters:
+        - {name: Authorization, in: header, required: true, schema: {type: string}, description: "`Bearer <the member's BONC sign-in token>`"}
+      responses:
+        "200":
+          description: The badge count.
+          content:
+            application/json:
+              example: {Success: true, Message: Unread count., Data: {UnreadCount: 270}}
+        "401": {description: "`member_unauthorized`."}
+        "503": {description: "`db_not_configured`, `db_unavailable` or `auth_unavailable`."}
+
+  /v1/notifications/read:
+    post:
+      tags: [Notifications]
+      summary: Mark notifications read
+      description: |
+        `{"NotificationIds": [...]}` (1 to 100) marks those, or `{"All": true}` marks every unread
+        one. Sets `IsRead` and `ReadAt`. Only the member's own notifications change: ids of someone
+        else's, unknown ids and ones already read are skipped. Answers how many it marked and the
+        unread count left.
+      operationId: markMyNotificationsRead
+      parameters:
+        - {name: Authorization, in: header, required: true, schema: {type: string}, description: "`Bearer <the member's BONC sign-in token>`"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                NotificationIds: {type: array, minItems: 1, maxItems: 100, items: {type: string, format: uuid}}
+                All: {type: boolean}
+            examples:
+              some: {value: {NotificationIds: [61a05651-b6ee-463e-ad6e-1e2737310c63]}}
+              all: {value: {All: true}}
+      responses:
+        "200":
+          description: How many were marked, and the unread count left.
+          content:
+            application/json:
+              example: {Success: true, Message: 1 marked read., Data: {Marked: 1, UnreadCount: 269}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {description: "`member_unauthorized`."}
+        "503": {description: "`notifications_not_set_up` (run `db/bite_notifications.sql` on the database), `db_not_configured`, `db_unavailable` or `auth_unavailable`."}
 
   /v1/bite/admin/login:
     post:
