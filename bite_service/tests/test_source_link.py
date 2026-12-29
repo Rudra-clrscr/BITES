@@ -21,6 +21,9 @@ class SourceDb:
 
     def __init__(self, fail=False):
         self.queries, self.fail = 0, fail
+        self.layouts = {}        # dbo.BiteLayouts: BiteId -> (ImagePosition, KeyPointsPosition)
+        self.layout_queries = 0
+        self.layouts_set_up = True
 
     def connect(self):
         return self
@@ -32,6 +35,15 @@ class SourceDb:
         pass
 
     def execute(self, sql, params):
+        if "dbo.BiteLayouts" in sql:              # app/bite_store._LAYOUTS_SQL
+            assert "HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'SELECT')" in sql
+            assert sql.count("%s") == len(params)
+            self.layout_queries += 1
+            if self.fail:
+                raise OSError("database down")
+            self.rows = [(b.upper(), *self.layouts[b]) for b in params if b in self.layouts] \
+                if self.layouts_set_up else []
+            return
         assert "FROM dbo.NetworkArticles" in sql
         self.queries += 1
         if self.fail:
@@ -40,6 +52,10 @@ class SourceDb:
 
     def fetchone(self):
         return self.row
+
+    def fetchall(self):
+        rows, self.rows = self.rows, []
+        return rows
 
 
 def store(db):

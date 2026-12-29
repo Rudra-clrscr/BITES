@@ -24,7 +24,9 @@ def test_wait_returns_the_bite_and_its_post_body():
         assert post == {"BiteId": data["BiteId"], "Title": data["Result"]["Headline"], "Summary": data["Result"]["Summary"],
                         "KeyPoints": [], "Hashtags": [t.lstrip("#") for t in data["Result"]["Hashtags"]],
                         "SourcePostId": GUID, "SourceType": "Quick BONC", "SourceSlug": None,
-                        "BiteSlug": "greenpack-opens-in-pune-" + data["BiteId"][:8]}
+                        "BiteSlug": "greenpack-opens-in-pune-" + data["BiteId"][:8],
+                        # a Brief has no bullets to move: they stay in the text (app/bite_layout.py)
+                        "Layout": {"Image": "top", "KeyPoints": "inline"}}
         assert data["StreamUrl"] == f"/v1/bite/draft/{data['JobId']}/stream"
     finally:
         app.extensions["bite"].queue.stop()

@@ -33,7 +33,10 @@
                                          Bite APIs send no slug), or with ?Redirect=false the slug
     GET    /v1/bites/<biteId>            the backend's Bite details (GET /api/bites/<id>, asked
                                          with the caller's own sign-in token) plus SourceSlug and
-                                         BiteSlug, which the backend's answer does not have
+                                         BiteSlug, which the backend's answer does not have, and
+                                         Layout (where the card shows the image and key points)
+    GET    /v1/bites/layouts?ids=...     the Layout of up to 50 Bites at once, for a feed
+                                         (app/bite_layout.py)
     POST   /v1/bite/<biteId>/share       counts a share (the site's and app's Share button)
     GET    /v1/notifications[/unread-count], POST /v1/notifications/read: the signed-in member's
                                          notifications, every type in dbo.Notifications, for the
@@ -109,7 +112,7 @@ _OPEN_ENDPOINTS = frozenset({"bite.root", "bite.health", "bite.ready", "bite.dem
                              "bite.demo_length_js", "bite.bonc_page", "bite.docs_page",
                              "bite.openapi_spec", "bite.source_link", "bite.bite_by_slug",
                              # its Authorization is the member's BONC token, passed on to the backend
-                             "bite.bite_details"}) | _ENGAGEMENT_MOCKS
+                             "bite.bite_details", "bite.bite_layouts"}) | _ENGAGEMENT_MOCKS
 # The admin module and the Share button check the member's BONC sign-in themselves
 # (an admin's for the admin endpoints), which is stronger than the service token.
 _OPEN_ENDPOINTS |= frozenset({"bite.admin_page", "bite.admin_login", "bite.admin_me", "bite.admin_stats",
@@ -324,6 +327,8 @@ def save_draft():
     saved["AuthorName"] = member.get("Name")
     by_name_only = body.get("Mentions") and not body.get("MentionUserIds")
     msg = "Bite posted." + (" Mentions by name are not resolved: send MentionUserIds." if by_name_only else "")
+    if row.layout and not saved.get("Layout"):
+        msg += " The Layout was not saved: run db/bite_layout.sql once in SSMS."
     return jsonify(_envelope(saved, msg)), 200
 
 
@@ -860,6 +865,51 @@ def _with_slugs(bite: dict) -> dict:
     return out
 
 
+LAYOUT_IDS_MAX = 50
+
+
+def _layouts(bite_ids: list[str]) -> dict:
+    """{BiteId: Layout or None}; every one None when the database is off or cannot be reached
+    (the card is then the standard one - nothing breaks)."""
+    store = _svc().store
+    if store is not None:
+        try:
+            return store.layouts(bite_ids)
+        except Exception as e:  # noqa: BLE001
+            log.warning("bite layouts: %s", type(e).__name__)
+    return {b: None for b in bite_ids}
+
+
+@bp.get("/v1/bites/layouts")
+def bite_layouts():
+    """Where each card shows its image and key points, for a feed of Bites (the backend's lists
+    don't carry it): `?ids=<BiteId>,<BiteId>` (or `ids` repeated), at most LAYOUT_IDS_MAX. Each id
+    maps to its Layout, or null - no layout saved: the standard card (image on top, key points
+    after the text). Public: a layout is part of the Bite, the same for every reader."""
+    ids: list[str] = []
+    for value in request.args.getlist("ids"):
+        for raw in value.split(","):
+            if not raw.strip():
+                continue
+            try:
+                bite_id = str(uuid.UUID(raw.strip()))
+            except ValueError:
+                return _error(400, "invalid_field", f"Each id must be a BiteId (a GUID): {raw.strip()[:40]!r}.",
+                              field="ids")
+            if bite_id not in ids:
+                ids.append(bite_id)
+    if not ids:
+        return _error(400, "invalid_field", "Send the Bites' ids: ?ids=<BiteId>,<BiteId>.", field="ids")
+    if len(ids) > LAYOUT_IDS_MAX:
+        return _error(400, "invalid_field", f"At most {LAYOUT_IDS_MAX} ids at once.", field="ids")
+    if _svc().store is None:
+        return _error(503, "db_not_configured", "Layouts are off: BITE_DB_SERVER, BITE_DB_NAME and "
+                      "BITE_DB_USER are not set")
+    resp = jsonify(_envelope({"Layouts": _layouts(ids)}, None))
+    resp.headers["Cache-Control"] = "public, max-age=60"
+    return resp
+
+
 @bp.get("/v1/bites/<BiteId>")
 def bite_details(BiteId: str):  # noqa: N803 - the name the spec and the site use
     """The Bite details page's data: the backend's GET /api/bites/<id>, asked with the caller's
@@ -893,7 +943,10 @@ def bite_details(BiteId: str):  # noqa: N803 - the name the spec and the site us
         return Response(r.content, status=r.status_code,
                         content_type=r.headers.get("Content-Type") or "text/plain; charset=utf-8")
     if r.status_code == 200 and isinstance(body.get("Data"), dict):
-        body = {**body, "Data": _with_slugs(body["Data"])}
+        data = _with_slugs(body["Data"])
+        if "Layout" not in data:
+            data["Layout"] = _layouts([bite_id]).get(bite_id)
+        body = {**body, "Data": data}
     resp = jsonify(body)
     resp.status_code = r.status_code
     resp.headers["Cache-Control"] = "private, no-store"   # IsLiked, IsSaved, IsMine are the caller's

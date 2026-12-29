@@ -645,6 +645,8 @@ function stgBiteBody({ headline, summary, hashtags, tagline, keyPoints, location
     SourceType: base.SourcePostId ? base.SourceType : null,
   };
   if (tagline) body.Tagline = tagline;
+  // Where the card shows the image and key points: the draft's suggestion (no picker in this demo yet).
+  if (base.Layout) body.Layout = base.Layout;
   // Only an uploaded path or a web link: the backend refuses a photo picked from the laptop (data:).
   if (/^https?:\/\//i.test(photo) || photo.startsWith("/uploads/")) body.ImageUrl = photo;
   return body;

@@ -466,6 +466,11 @@ paths:
         is recorded (`BiteGlanceMentions`) and gets a `TagMention` bell alert, "{Name} mentioned you
         in a Bite"; `MentionsNotified` in the answer says how many. `Mentions` (handles) alone are
         not resolved. Off (`503 db_not_configured`) until `BITE_DB_*` and `BONC_BACKEND_URL` are set.
+
+        **Layout:** where the card shows the image and the key points, as the author picked
+        (`BitePost.Layout` is the suggestion to start from). Saved in the same transaction and
+        given back as `Layout`. Before `db/bite_layout.sql` has run on the database the Bite is
+        still saved, `Layout` in the answer is null and `Message` says so.
       operationId: saveBite
       parameters:
         - name: X-Bonc-Token
@@ -496,6 +501,7 @@ paths:
                 SourcePostId: {type: string, format: uuid}
                 SourceType: {type: string, enum: [Article, NetworkArticle, Quick BONC]}
                 BiteId: {type: string, format: uuid, description: "The id the create call reserved (`Data.BiteId`, in `BitePost`): the Bite is saved under it. Left out: a new one. Already saved: `409 bite_already_saved`, nothing written."}
+                Layout: {$ref: "#/components/schemas/Layout"}
             example:
               Title: GreenPack opens second Pune plant
               Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people. #Packaging
@@ -505,9 +511,10 @@ paths:
               Location: Pune, Maharashtra
               SourcePostId: 71c4f934-2456-4bf1-b10b-37ea5b216c3f
               SourceType: Article
+              Layout: {Image: middle, KeyPoints: start}
       responses:
         "200":
-          description: "Saved. `Data` is the Bite as stored (`BiteId`, `BiteSlug`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `SourceLinked`, `MentionsNotified`, `CreatedAt`, counters 0, `IsMine: true`)."
+          description: "Saved. `Data` is the Bite as stored (`BiteId`, `BiteSlug`, `AuthorId`, `SourceType`, `SourceSlug`, `SourceAuthorId`, `SourceLinked`, `MentionsNotified`, `Layout`, `CreatedAt`, counters 0, `IsMine: true`)."
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Envelope"}
@@ -1262,14 +1269,47 @@ paths:
         "200": {description: "`{Items, Total, Min}` - items as in Bites per member."}
         "403": {description: "`not_admin`."}
 
+  /v1/bites/layouts:
+    get:
+      tags: [Bites]
+      summary: The layouts of many Bites at once (for a feed)
+      description: |
+        Where each Bite's card shows its image and key points (see the `Layout` schema). The
+        backend's Bite lists don't carry it, so a feed asks for the Bites on screen in one call:
+
+        `GET /v1/bites/layouts?ids=<BiteId>,<BiteId>,...` (at most 50; `ids` may also be repeated)
+
+        Each id maps to its `Layout`, or `null`: no layout saved (every Bite from before 29 Dec
+        2026, or one posted without it), so show the standard card: image on top, key points
+        after the text. Public: no token needed. A layout never changes once posted.
+      operationId: getBiteLayouts
+      parameters:
+        - {name: ids, in: query, required: true, schema: {type: string}, description: "BiteIds, comma separated, at most 50."}
+      responses:
+        "200":
+          description: "`Data.Layouts`: BiteId (lower case) -> `Layout` or null."
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: null
+                Data:
+                  Layouts:
+                    79c6de2b-1475-441f-840d-76377b1ce756: {Image: middle, KeyPoints: start}
+                    0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d: null
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "503":
+          description: "`db_not_configured`: the database is not set on the server."
+
   /v1/bites/{BiteId}:
     get:
       tags: [Bites]
-      summary: Bite details with the source's slug
+      summary: Bite details with the source's slug and the card's layout
       description: |
-        The backend's `GET /api/bites/{id}` with two fields added: `SourceSlug` (the article's or
-        network article's slug, for "Read full article") and `BiteSlug` (the Bite's own address).
-        The backend's answer has neither. Call it **instead of** the backend's, with the same
+        The backend's `GET /api/bites/{id}` with three fields added: `SourceSlug` (the article's or
+        network article's slug, for "Read full article"), `BiteSlug` (the Bite's own address) and
+        `Layout` (where the card shows the image and key points; null: the standard card).
+        The backend's answer has none of them. Call it **instead of** the backend's, with the same
         `Authorization` header (the member's BONC sign-in token):
 
         `https://boncaiprodapi.boncnetwork.com/svm/bites/v1/bites/{BiteId}`
@@ -1306,6 +1346,7 @@ paths:
                   IsLiked: false
                   IsSaved: false
                   IsMine: false
+                  Layout: {Image: top, KeyPoints: end}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401":
           description: The backend's own refusal, unchanged (no token, or an expired one).
@@ -1909,6 +1950,7 @@ components:
         SourceType: {type: string, nullable: true, enum: [Article, NetworkArticle, Quick BONC, null]}
         BiteSlug: {type: string, nullable: true, description: "The Bite page's address, `/bites/{BiteSlug}`: the Title's words + the first 8 characters of `BiteId`. The save answer has the final one (from the Title posted). See `GET /v1/bite/slug/{slug}`."}
         SourceSlug: {type: string, nullable: true, description: "The article's or network article's `Slug`, for \"Read full article\" (`/article/{SourceSlug}`, `?source=network` for a network article). Null for a post or a Bite from scratch. Not saved: for a Bite read from the backend, use `GET /v1/bite/source/{SourcePostId}`."}
+        Layout: {$ref: "#/components/schemas/Layout"}
       example:
         Title: GreenPack opens second Pune plant
         Summary: GreenPack Industries opened its second plant in Chakan, Pune, with 120 people.
@@ -1918,6 +1960,30 @@ components:
         SourceType: Article
         SourceSlug: greenpack-opens-second-pune-plant
         BiteSlug: greenpack-opens-second-pune-plant-00affe31
+        Layout: {Image: top, KeyPoints: end}
+
+    Layout:
+      type: object
+      nullable: true
+      required: [Image, KeyPoints]
+      description: |
+        Where a Bite's card shows its image and its key points. Nothing is rewritten: the same
+        pieces in a different order. The key points are the Summary's bullet lines (lines that
+        start with "• "); the text is its other lines.
+
+        - `Image`: `top` (above the title), `middle` (between the title and the text), `hidden`.
+          With no `ImageUrl` there is no image wherever it says.
+        - `KeyPoints`: `start` (a "Key takeaways" box under the title), `end` (the box after the
+          text), `inline` (no box: the bullets stay in the text where they are).
+
+        The four cards of the design: standard `top`/`end`, title first `middle`/`end`, key points
+        first `middle`/`start`, text only `hidden`/`inline`. In `BitePost` it is a suggestion from
+        the Bite's text (no extra model work) that the author can change before posting. Null: no
+        layout saved, show the standard card.
+      properties:
+        Image: {type: string, enum: [top, middle, hidden]}
+        KeyPoints: {type: string, enum: [start, end, inline]}
+      example: {Image: middle, KeyPoints: start}
 
     DraftEnvelope:
       allOf:

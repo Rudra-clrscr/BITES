@@ -64,6 +64,8 @@ class FakeDb:
         self.can_mention = True    # the login's rights for BiteGlanceMentions / Notifications
         self.mentions = []         # (BiteId, member) rows of BiteGlanceMentions
         self.bell = []             # TagMention rows of Notifications
+        self.can_layout = True     # dbo.BiteLayouts made and granted (db/bite_layout.sql)
+        self.layouts = {}          # BiteId -> (ImagePosition, KeyPointsPosition)
 
     def connect(self):
         return FakeConn(self)
@@ -123,6 +125,11 @@ class FakeCursor:
         cols = ("Title", "Summary", "Tagline", "TaglineStyle", "TaglineX", "TaglineY", "KeyPoints",
                 "ImageUrl", "Background", "Font", "Location")
         values = dict(zip(cols, params[4 + n_tags:]))
+        layout = tuple(params[4 + n_tags + len(cols):])
+        assert len(layout) in (0, 2) and ("INSERT INTO dbo.BiteLayouts" in sql) == bool(layout)
+        if layout:
+            assert "HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'INSERT') = 1" in sql
+        laid_out = bool(layout) and db.can_layout
         active, deleted = db.members.get(author, (False, True))
         if not active or deleted:
             raise RuntimeError("(50001, b'member_not_active')")
@@ -149,6 +156,8 @@ class FakeCursor:
                 old = db.flags.get(src, (0, None))[1]
                 if db.flag_columns and src_type in ("Article", "NetworkArticle") and (old is None or _named(old)):
                     db.flags[src] = (1, _flag(bite))
+            if laid_out:
+                db.layouts[bite] = layout
             db.bites.append({"BiteId": bite, "AuthorId": author, **values, "SourcePostId": src,
                              "SourceType": src_type, "SourceAuthorId": src_author, "SourceSlug": src_slug})
             for tag in tags:
@@ -169,7 +178,8 @@ class FakeCursor:
                     db.mentions += [(bite, m) for m in real]
                     db.bell += [{"Recipient": m, "Type": "TagMention", "Actor": author, "EntityId": bite,
                                  "Body": values["Title"]} for m in real]
-        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug, int(linked), notified)]
+        self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug, int(linked), notified,
+                      int(laid_out))]
 
     def fetchone(self):
         return self.rows.pop(0) if self.rows else None

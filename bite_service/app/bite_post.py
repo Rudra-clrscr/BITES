@@ -17,11 +17,14 @@ rules (Bites-Glance-API.md, section 6):
     BiteId         the id reserved when the job was created; the Bite is saved under it
     BiteSlug       the Bite page's address, from Title + BiteId (app/bite_slug.py). Not saved:
                    the save answer has the final one, from the Title the author posted.
+    Layout         where the image and the key points go (app/bite_layout.py): a suggestion
+                   from the Bite's text, which the author can change before posting
 """
 from __future__ import annotations
 
 import uuid
 
+from app.bite_layout import suggest
 from app.bite_slug import bite_slug
 
 TITLE_MAX = 150   # the backend's limit, counted as .NET string.Length (UTF-16 code units)
@@ -81,4 +84,5 @@ def bite_post(snapshot: dict, source_slug=None) -> dict | None:
         "SourceType": SOURCE_TYPES.get(snapshot.get("SourceType")) if source_post_id else None,
         "SourceSlug": source_slug(source_post_id) if source_post_id and source_slug else None,
         "BiteSlug": bite_slug(title, snapshot["BiteId"]) if snapshot.get("BiteId") else None,
+        "Layout": suggest(result.get("Summary") or ""),
     }
