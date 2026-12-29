@@ -14,6 +14,7 @@ from tests.test_source_link import SourceDb, store
 
 OTHER = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 NEVER = "11111111-2222-4333-8444-555555555555"
+F = bite_layout.full   # a layout with every field: the positions, and no card pieces
 
 
 # ------------------------------------------------------------------ the suggestion
@@ -33,20 +34,20 @@ NEVER = "11111111-2222-4333-8444-555555555555"
     ("", {"Image": "top", "KeyPoints": "inline"}),
 ])
 def test_the_suggestion_comes_from_the_bites_text(summary, layout):
-    assert bite_layout.suggest(summary) == layout
+    assert bite_layout.suggest(summary) == F(layout)
 
 
 def test_the_suggestion_is_always_a_layout_the_save_accepts():
     for summary in ("x", "x\n• 1\n• 2", "x\n• a\n• b", "• a"):
         assert bite_layout.parse(bite_layout.suggest(summary)) == bite_layout.suggest(summary)
     for preset in bite_layout.PRESETS.values():
-        assert bite_layout.parse(preset) == preset
+        assert bite_layout.parse(preset) == F(preset)
 
 
 def test_the_draft_carries_the_suggestion():
     post = bite_post({"Kind": "bite", "BiteId": BITE_ID, "Result": {
         "Headline": "AI in BPO", "Summary": "AI is reshaping BPO.\n• 70% automated\n• 30% fewer staff"}})
-    assert post["Layout"] == {"Image": "middle", "KeyPoints": "start"}
+    assert post["Layout"] == F({"Image": "middle", "KeyPoints": "start"})
 
 
 def test_split_separates_the_key_points_from_the_text():
@@ -65,7 +66,7 @@ def test_a_bad_layout_is_refused_with_what_is_allowed(value, error):
 
 
 def test_any_case_is_accepted():
-    assert bite_layout.parse({"Image": " Middle ", "KeyPoints": "START"}) == {"Image": "middle", "KeyPoints": "start"}
+    assert bite_layout.parse({"Image": " Middle ", "KeyPoints": "START"}) == F({"Image": "middle", "KeyPoints": "start"})
     assert bite_layout.parse(None) is None
 
 
@@ -76,12 +77,12 @@ def test_the_layout_is_saved_with_the_bite(saving):
     r = c.post("/v1/bite/draft/save", json=body, headers={"X-Bonc-Token": jwt()})
     assert r.status_code == 200, r.get_json()
     data = r.get_json()["Data"]
-    assert data["Layout"] == {"Image": "hidden", "KeyPoints": "inline"}
-    assert db.layouts == {data["BiteId"]: ("hidden", "inline")}
+    assert data["Layout"] == F({"Image": "hidden", "KeyPoints": "inline"})
+    assert db.layouts == {data["BiteId"]: ("hidden", "inline", "standard", None, None, None, None)}
     assert r.get_json()["Message"] == "Bite posted."
     # a Bite just posted has its layout at once, without asking the database again
     r = c.get(f"/v1/bites/layouts?ids={data['BiteId'].upper()}")
-    assert r.get_json()["Data"]["Layouts"] == {data["BiteId"]: {"Image": "hidden", "KeyPoints": "inline"}}
+    assert r.get_json()["Data"]["Layouts"] == {data["BiteId"]: F({"Image": "hidden", "KeyPoints": "inline"})}
 
 
 def test_without_a_layout_nothing_is_written(saving):
@@ -115,7 +116,7 @@ def test_a_dry_run_keeps_no_layout(saving):
     from app.bite_store import parse
     saved = svc.store.save("adedd200-b6a3-4d12-86a2-6d383f178865",
                            parse({**BODY, "Layout": {"Image": "top", "KeyPoints": "end"}}), dry_run=True)
-    assert saved["Layout"] == {"Image": "top", "KeyPoints": "end"} and db.layouts == {} and svc.store._layouts == {}
+    assert saved["Layout"] == F({"Image": "top", "KeyPoints": "end"}) and db.layouts == {} and svc.store._layouts == {}
 
 
 # ------------------------------------------------------------------ reading it
@@ -134,9 +135,9 @@ def test_a_feed_gets_many_layouts_in_one_query(layouts):
     r = c.get(f"/v1/bites/layouts?ids={BITE_ID.upper()},{NEVER}&ids={OTHER}&ids={BITE_ID}")
     assert r.status_code == 200
     assert r.get_json()["Data"]["Layouts"] == {
-        BITE_ID: {"Image": "middle", "KeyPoints": "start"},
+        BITE_ID: F({"Image": "middle", "KeyPoints": "start"}),
         NEVER: None,                                  # none saved: the standard card
-        OTHER: {"Image": "top", "KeyPoints": "end"},
+        OTHER: F({"Image": "top", "KeyPoints": "end"}),
     }
     assert db.layout_queries == 1 and r.headers["Cache-Control"] == "public, max-age=60"
     # asked again: kept, no query
@@ -179,4 +180,4 @@ def test_the_bite_details_carry_the_layout(layouts, monkeypatch):
     app.extensions["bite"].settings.backend_url = BACKEND
     monkeypatch.setattr(api, "_backend_get", lambda url, **kw: Answer(body=backend_bite(SourceType="Quick BONC")))
     data = c.get(f"/v1/bites/{BITE_ID}").get_json()["Data"]
-    assert data["Layout"] == {"Image": "middle", "KeyPoints": "start"}
+    assert data["Layout"] == F({"Image": "middle", "KeyPoints": "start"})

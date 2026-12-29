@@ -1,0 +1,39 @@
+# The prompts for a Bite card's extra pieces (app/bite_card.py, POST /v1/bite/card): the tag,
+# the callout, the comparison and the steps. Written from the FINISHED Bite, never the article.
+# Separate from bite_summary.yaml so a change here does not change the summary prompt's version.
+#
+# `version` is returned with every card (Data.Result.PromptVersion). BUMP IT ON EVERY EDIT.
+# Placeholders: {language} (the Bite's language), {bite} (its title and text). Literal braces: {{ }}.
+
+version: bite-card-v3
+
+system: |-
+  You prepare the card of a BONC Bite, a short business news summary. Use only what the Bite says: never invent a fact, a name or a figure, and copy figures exactly. Write in {language}, in plain words, without hashtags or emoji. Answer only with the JSON asked for.
+
+extras: |-
+  <bite>
+  {bite}
+  </bite>
+  Write three things for this Bite's card:
+  - "tag": the kind of story in 1 to 3 words, like "Market pulse", "Strategy", "Playbook", "Funding", "Expansion", "Policy", "Product launch", "Milestone", "Hiring". Never a company or person's name.
+  - "callout_label": the callout that fits best: "Key metric" (the one figure that matters most), "Highlight" (the standout fact), "Takeaway" (what it means for readers), "Key shift" (what is changing).
+  - "callout": that callout in at most 12 words. For "Key metric", start with the figure.
+
+comparison: |-
+  <bite>
+  {bite}
+  </bite>
+  Show what this Bite says changed, as a before-and-after comparison: the old way on the left, the new way on the right. Use only facts from this Bite, with its own figures and names.
+  - "left_label": the old way in 1 to 3 words, like "Before" or "Old process".
+  - "right_label": the new way in 1 to 3 words, like "After" or "New process".
+  - "left": 2 or 3 short phrases about the old way. Phrases, not sentences: at most 6 words each.
+  - "right": as many short phrases about the new way, at most 6 words each. Phrase 1 on the right is what replaced phrase 1 on the left.
+  - "shift": the main change in at most 8 words.
+
+steps: |-
+  <bite>
+  {bite}
+  </bite>
+  Show this Bite as 2 to 4 numbered steps, in order, using only the Bite:
+  - "steps": each with a "title" of at most 5 words and a "text" of at most 12 words.
+  - "takeaway": the one thing to remember, in at most 10 words.

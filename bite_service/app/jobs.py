@@ -25,6 +25,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from app.bite_card import CardRequest, write_card
 from app.config import QueueSettings
 from app.llm import LlmError
 from app.summarizer import Article, Summarizer, SummaryFailed
@@ -65,7 +66,7 @@ class Job:
         self.partial = {"headline": "", "summary": ""}
         # A Bite's id, reserved now: the answer to the create call already carries it, and
         # POST /v1/bite/draft/save writes the Bite under it. None for a translation.
-        self.bite_id = None if isinstance(article, TranslateRequest) else str(uuid.uuid4())
+        self.bite_id = None if isinstance(article, (TranslateRequest, CardRequest)) else str(uuid.uuid4())
 
     @property
     def done(self) -> bool:
@@ -83,6 +84,9 @@ def _key(a: Article | TranslateRequest) -> str | None:
     (an edited Bite is translated again)."""
     if not a.content_id:
         return None
+    if isinstance(a, CardRequest):   # the card of this text: asked twice, written once
+        text = hashlib.sha1(f"{a.headline}\n{a.summary}".encode()).hexdigest()[:12]
+        return f"card:{a.kind}:{a.source_type}:{a.content_id}:{text}"
     if isinstance(a, TranslateRequest):
         text = hashlib.sha1(f"{a.headline}\n{a.summary}\n{' '.join(a.hashtags)}".encode()).hexdigest()[:12]
         return f"translate:{a.source_type}:{a.content_id}:{a.target}:{text}"
@@ -157,7 +161,8 @@ class JobQueue:
             pos = self._position(job)
             return {
                 "JobId": job.id,
-                "Kind": "translate" if isinstance(job.article, TranslateRequest) else "bite",
+                "Kind": ("translate" if isinstance(job.article, TranslateRequest)
+                         else "card" if isinstance(job.article, CardRequest) else "bite"),
                 "BiteId": job.bite_id,
                 "Status": job.status,
                 "Position": pos,
@@ -301,7 +306,9 @@ class JobQueue:
 
         outcome: tuple[str, str, dict]
         try:
-            if isinstance(job.article, TranslateRequest):
+            if isinstance(job.article, CardRequest):
+                result = write_card(self.summarizer, job.article, on_event=on_event, cancel=job.cancel)
+            elif isinstance(job.article, TranslateRequest):
                 result = translate(self.summarizer, job.article, on_event=on_event, cancel=job.cancel)
             else:
                 result = self.summarizer.summarize(job.article, on_event=on_event, cancel=job.cancel)

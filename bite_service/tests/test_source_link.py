@@ -1,4 +1,5 @@
 """A Bite's source: BitePost.SourceSlug, and GET /v1/bite/source/<id> ("Read full article")."""
+import json
 import pytest
 
 from app.bite_store import SOURCE_CACHE_SEC, BiteStore
@@ -21,7 +22,7 @@ class SourceDb:
 
     def __init__(self, fail=False):
         self.queries, self.fail = 0, fail
-        self.layouts = {}        # dbo.BiteLayouts: BiteId -> (ImagePosition, KeyPointsPosition)
+        self.layouts = {}        # dbo.BiteLayouts: BiteId -> (ImagePosition, KeyPointsPosition[, {card columns}])
         self.layout_queries = 0
         self.layouts_set_up = True
 
@@ -41,8 +42,14 @@ class SourceDb:
             self.layout_queries += 1
             if self.fail:
                 raise OSError("database down")
-            self.rows = [(b.upper(), *self.layouts[b]) for b in params if b in self.layouts] \
-                if self.layouts_set_up else []
+            assert "SELECT *" in sql and "FOR JSON PATH" in sql   # reads the table before and after db/bite_card.sql
+            rows = []
+            for b in params:
+                if b in self.layouts:
+                    image, key_points, *card = self.layouts[b]
+                    rows.append({"BiteId": b.upper(), "ImagePosition": image, "KeyPointsPosition": key_points,
+                                 **(card[0] if card else {})})
+            self.row = (json.dumps(rows) if rows else None,) if self.layouts_set_up else (None,)
             return
         assert "FROM dbo.NetworkArticles" in sql
         self.queries += 1

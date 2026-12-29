@@ -65,7 +65,8 @@ class FakeDb:
         self.mentions = []         # (BiteId, member) rows of BiteGlanceMentions
         self.bell = []             # TagMention rows of Notifications
         self.can_layout = True     # dbo.BiteLayouts made and granted (db/bite_layout.sql)
-        self.layouts = {}          # BiteId -> (ImagePosition, KeyPointsPosition)
+        self.layouts = {}          # BiteId -> (ImagePosition, KeyPointsPosition[, Style, Tag, CalloutLabel, CalloutText, Blocks])
+        self.card_columns = True   # the card's columns (db/bite_card.sql)
 
     def connect(self):
         return FakeConn(self)
@@ -126,10 +127,13 @@ class FakeCursor:
                 "ImageUrl", "Background", "Font", "Location")
         values = dict(zip(cols, params[4 + n_tags:]))
         layout = tuple(params[4 + n_tags + len(cols):])
-        assert len(layout) in (0, 2) and ("INSERT INTO dbo.BiteLayouts" in sql) == bool(layout)
+        assert len(layout) in (0, 7) and ("INSERT INTO dbo.BiteLayouts" in sql) == bool(layout)
         if layout:
             assert "HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'INSERT') = 1" in sql
-        laid_out = bool(layout) and db.can_layout
+            assert "COL_LENGTH(N'dbo.BiteLayouts', N'Style')" in sql and "sp_executesql @lay" in sql
+        laid_out = 0 if not (layout and db.can_layout) else 2 if db.card_columns else 1
+        if laid_out == 1:
+            layout = layout[:2]
         active, deleted = db.members.get(author, (False, True))
         if not active or deleted:
             raise RuntimeError("(50001, b'member_not_active')")
@@ -179,7 +183,7 @@ class FakeCursor:
                     db.bell += [{"Recipient": m, "Type": "TagMention", "Actor": author, "EntityId": bite,
                                  "Body": values["Title"]} for m in real]
         self.rows = [(datetime.datetime(2026, 12, 15, 8, 0, 0), src_type, src_author, src_slug, int(linked), notified,
-                      int(laid_out))]
+                      laid_out)]
 
     def fetchone(self):
         return self.rows.pop(0) if self.rows else None

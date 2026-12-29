@@ -4,7 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Home · BONC Network (BONC Bite)</title>
-<link rel="stylesheet" href="/bonc/bonc.css?v=2.6">
+<!-- The Bite card's font (design tokens, 29 Dec 2026): Inter; the system font when offline. -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="/bonc/bonc.css?v=2.7">
 </head>
 <body>
 <!-- Front-end for BONC Bite in the BONC Network web look.
@@ -361,6 +364,7 @@
             <div class="cb-block-head"><b>Layout</b> <span class="muted" id="cbLayoutNote"></span></div>
             <p class="cb-helper-note">Where your card shows the photo and the key points (yours above, or else the <b>•</b> lines of the summary). Nothing is rewritten. <b>AI pick</b> is suggested from your Bite.</p>
             <div class="layout-pick" id="cbLayoutPick"></div>
+            <div class="layout-pick card-ed" id="cbCardEditor"></div>
           </div>
 
           <!-- Location -->
@@ -990,6 +994,7 @@
           <div class="field">
             <label>Layout <span class="counter inline" id="bLayoutNote"></span></label>
             <div class="layout-pick" id="layoutPick"></div>
+            <div class="layout-pick card-ed" id="cardEditor"></div>
             <p class="hint">Where the card shows the image and the key points (the <b>•</b> lines). Nothing is rewritten: the same Bite, in a different order. <b>AI pick</b> is suggested from your Bite.</p>
           </div>
           <ul class="checks" id="bWarnings"></ul>
@@ -1082,6 +1087,6 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="/demo/bite-length.js"></script>
-<script src="/bonc/bonc.js?v=2.6"></script>
+<script src="/bonc/bonc.js?v=2.7"></script>
 </body>
 </html>
