@@ -630,6 +630,34 @@ button { cursor: pointer; }
 .format-opt .ready { color: var(--ok); font-weight: 700; }
 @media (max-width: 560px) { .format-pick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+/* ---------- Bite layout picker + the card's layouts (app/bite_layout.py) ---------- */
+.layout-pick { display: grid; gap: 10px; }
+.layout-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.layout-opt { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 6px 7px; border: 1.5px solid var(--line); border-radius: 10px;
+  background: #fff; cursor: pointer; font-family: inherit; font-weight: 600; font-size: 12.5px; line-height: 1.25; color: var(--ink); text-align: center; }
+.layout-opt:hover { border-color: var(--primary); }
+.layout-opt:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.layout-opt.on { border-color: var(--primary); background: #f0f5ff; color: var(--primary); box-shadow: 0 2px 8px rgba(31,93,172,.18); }
+.layout-opt svg { width: 30px; height: 46px; }
+.layout-opt small { display: block; font-weight: 500; font-size: 11px; color: var(--muted); }
+.ai-pick { color: var(--ok); font-weight: 700; }
+.layout-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.layout-row > span { width: 78px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 9px; overflow: hidden; }
+.seg button { position: relative; padding: 6px 12px; font-family: inherit; font-weight: 600; font-size: 12.5px; background: #fff; color: var(--ink); border: 0; border-right: 1px solid var(--line); cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button:hover { background: #f6f8fc; }
+.seg button.on { background: #f0f5ff; color: var(--primary); }
+.seg button.sug::after { content: ""; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+@media (max-width: 560px) { .layout-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.cimg-mid { height: 160px; border-radius: 14px; overflow: hidden; margin: 2px 0 12px; background: #0b1020; }
+.cimg-mid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ckp { background: rgba(0,210,255,.08); border: 1px solid rgba(0,210,255,.28); border-left: 3px solid #00d2ff; }
+.ckp .cbp-keypoints-lbl { color: #67e8f9; }
+.ckp-start { margin: 0 0 12px; }
+.ckp-end { margin: 12px 0 4px; }
+.cbody.empty { min-height: 0; }
+
 /* Advanced Bite switch, under the format picker */
 .adv-toggle { position: relative; display: flex; align-items: center; gap: 10px; margin: -4px 0 14px; padding: 8px 10px; border: 1.5px solid var(--line);
   border-radius: 10px; background: #fff; cursor: pointer; transition: border-color .15s, background .15s; }
@@ -882,3 +910,7 @@ details[open] .advanced-chevron { transform: rotate(180deg); }
 /* Suggested tags, a row per language (Result.SuggestedHashtags) */
 .terms .term-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
 .terms .term-lang { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-right: 2px; min-width: 0; }
+/* the Create Bite preview's photo, placed by the layout */
+.cbp-photo { margin: 0; height: 170px; flex: none; }
+.cbp-body .ckp { background: rgba(0,210,255,.12); }
+.cbp-body .ckp-start, .cbp-body .ckp-end { margin: 0; }

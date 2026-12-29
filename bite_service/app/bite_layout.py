@@ -12,8 +12,10 @@ says where each piece goes:
                 inline   no box: the bullet lines stay in the text where they are
                          (the design's "Hidden"; nothing the author wrote is ever dropped)
 
-The key points are the Summary's bullet lines (those starting with "• ", app/formats.py); the
-text is its other lines. A Bite with no ImageUrl shows no image wherever Image says it goes.
+The key points are the Bite's own KeyPoints (up to 3, typed by the author) when it has any;
+otherwise the Summary's bullet lines (those starting with "• ", app/formats.py), which then leave
+the text. With "inline", own KeyPoints are shown as the first bullets of the text. A Bite with no
+ImageUrl shows no image wherever Image says it goes.
 
 The four named presets are the design's cards (Bites Updated 1, 01-04):
 

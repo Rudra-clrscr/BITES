@@ -645,8 +645,9 @@ function stgBiteBody({ headline, summary, hashtags, tagline, keyPoints, location
     SourceType: base.SourcePostId ? base.SourceType : null,
   };
   if (tagline) body.Tagline = tagline;
-  // Where the card shows the image and key points: the draft's suggestion (no picker in this demo yet).
-  if (base.Layout) body.Layout = base.Layout;
+  // Where the card shows the image and key points: the author's pick (BitePost.Layout to start from).
+  const layout = cbState.layout || base.Layout;
+  if (layout) body.Layout = layout;
   // Only an uploaded path or a web link: the backend refuses a photo picked from the laptop (data:).
   if (/^https?:\/\//i.test(photo) || photo.startsWith("/uploads/")) body.ImageUrl = photo;
   return body;
@@ -787,10 +788,48 @@ const ICON = {
 };
 const compact = (n) => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "") + "k" : String(n || 0);
 
+// Bite layouts (app/bite_layout.py): where the card shows the image and the key points (the
+// Summary's "• " lines). The four cards of the design, and the two switches they are made of.
+const BITE_LAYOUTS = [
+  { id: "standard", label: "Standard", hint: "Image on top", Image: "top", KeyPoints: "end" },
+  { id: "title_first", label: "Title first", hint: "Image in the middle", Image: "middle", KeyPoints: "end" },
+  { id: "key_points_first", label: "Key points first", hint: "Takeaways at the start", Image: "middle", KeyPoints: "start" },
+  { id: "text_only", label: "Text only", hint: "No image", Image: "hidden", KeyPoints: "inline" },
+];
+const LAYOUT_IMAGE = [["top", "Top"], ["middle", "Middle"], ["hidden", "Hidden"]];
+const LAYOUT_KEY_POINTS = [["start", "Start"], ["end", "End"], ["inline", "In the text"]];
+const STANDARD_LAYOUT = { Image: "top", KeyPoints: "end" };
+
+function splitSummary(summary) {
+  const lines = String(summary || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  return { text: lines.filter((l) => !l.startsWith("•")).join("\n"),
+           points: lines.filter((l) => l.startsWith("•")).map((l) => l.replace(/^•\s*/, "")).filter(Boolean) };
+}
+
 function cardHTML(d) {
   const label = SOURCE_LABEL[d.sourceType] || "article";
   const head = d.headline ? markNumbers(d.headline, d.flagged) : `<span class="ph">Your headline appears here</span>`;
-  const body = d.summary ? summaryHTML(d.summary, d.flagged, d.streaming) : `<span class="ph">${d.streaming ? "…" : "The summary appears here, word by word."}</span>`;
+  // Without a layout (older demo Bites) the card is as it always was: cover on top, bullets in the text.
+  const lay = d.layout || null;
+  const imgPos = lay ? lay.Image : "top";
+  const kpPos = lay ? lay.KeyPoints : "inline";
+  // The box holds the Bite's own Key points (up to 3, typed by the author) when it has any, else
+  // the summary's "• " lines, which then leave the text. "inline": no box, all of them are bullets.
+  const own = Array.isArray(d.keyPoints) ? d.keyPoints.filter((k) => String(k).trim()) : [];
+  // A last line of only #tags stays at the very end, under an end box (shown as text only when
+  // the Bite has no hashtag chips).
+  const tl = lay && !d.streaming ? cbSplitTagLine(d.summary || "") : null;
+  const sum = tl ? tl.body : d.summary;
+  const parts = kpPos === "start" || kpPos === "end"
+    ? (own.length ? { text: sum, points: own } : splitSummary(sum)) : null;
+  const boxed = parts && parts.points.length ? parts : null;
+  const bodyText = boxed ? boxed.text
+    : lay && own.length ? own.map((k) => "• " + k).join("\n") + "\n" + (sum || "") : sum;
+  const tagTail = tl && tl.tags.length && !(d.hashtags || []).length ? `<div class="cbody empty">${esc(tl.tags.join(" "))}</div>` : "";
+  const body = bodyText ? summaryHTML(bodyText, d.flagged, d.streaming && !(boxed && kpPos === "end"))
+    : boxed ? "" : `<span class="ph">${d.streaming ? "…" : "The summary appears here, word by word."}</span>`;
+  const kpBox = boxed ? `<div class="cbp-keypoints ckp ckp-${kpPos}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${
+    boxed.points.map((k) => `<li>${markNumbers(k, d.flagged)}</li>`).join("")}</ul></div>` : "";
   const bars = d.total ? `<div class="bars ${d.isPaused ? "paused" : ""}">${Array.from({ length: d.total }, (_, i) =>
     `<i class="${i < d.index ? "done" : i === d.index ? "now" : ""}" ${i === d.index ? `style="--dur:${d.readTime}s"` : ""}></i>`).join("")}</div>` : "";
   
@@ -818,6 +857,8 @@ function cardHTML(d) {
       <div class="big">${d.headline ? esc(d.headline) : "BONC Bite"}</div>
       <div class="mk"><span class="b">B</span><span class="o">O</span><span class="n">N</span><span class="c">C</span></div>
     </div>`;
+  const midImage = imgPos === "middle" && coverImg
+    ? `<div class="cimg-mid"><img src="${esc(coverImg)}" alt="${esc(d.headline || "Bite image")}" /></div>` : "";
 
   return `${bars}
     <div class="ctop">
@@ -826,7 +867,7 @@ function cardHTML(d) {
       ${topActions}
       <span class="cpill">${d.total ? `${d.index + 1} / ${d.total}` : "Preview"}</span>
     </div>
-    ${coverHtml}
+    ${imgPos === "top" ? coverHtml : ""}
     <div class="cscroll">
     <span class="cchip">Summary of ${esc(d.authorName || "this member")}'s ${label}</span>
     <div class="chead ${d.streaming && !d.summary ? "caret" : ""}">${head}</div>
@@ -835,8 +876,12 @@ function cardHTML(d) {
       <div class="av">${esc(initials(d.authorName))}</div>
       <div><div class="n">${esc(d.authorName)}</div><div class="r">${esc(d.authorRole ? d.authorRole + " · " : "")}${esc(ago(d.createdAt || Date.now()))}${d.location ? ` · 📍 ${esc(d.location)}` : ""}${d.languageName ? ` · 🌐 ${esc(d.languageName)}` : ""}</div></div>
     </div>
-    ${Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-    <div class="cbody bsum">${body}</div>
+    ${!lay && Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
+    ${kpPos === "start" ? kpBox : ""}
+    ${midImage}
+    <div class="cbody bsum${boxed && !bodyText ? " empty" : ""}">${body}</div>
+    ${kpPos === "end" ? kpBox : ""}
+    ${tagTail}
     ${hashtagsHTML(d.hashtags)}
     ${d.isStory && d.summary ? (d.translatedFrom
       ? `<div class="ctranslate"><span>🌐 Translated from ${esc(d.translatedFrom)} by BONC B&amp;G AI</span><button data-act="showoriginal">Show original</button></div>`
@@ -1491,8 +1536,79 @@ function renderPreview() {
     coverImage: p.coverImage || "",
     postId: p.id,
     flagged: (flow.warnings.find((w) => w.Code === "number_not_in_source") || {}).Values || [],
-    likes: 0, views: 0, isStory: false,
+    likes: 0, views: 0, isStory: false, layout: flow.layout,
   });
+}
+
+// The layout picker: the design's four cards, and the two switches they are made of. "AI pick"
+// marks the draft's suggestion (BitePost.Layout); the author's own choice is kept across formats.
+function sameLayout(a, b) { return !!(a && b && a.Image === b.Image && a.KeyPoints === b.KeyPoints); }
+function layoutPickHTML(cur, sug) {
+  cur = cur || STANDARD_LAYOUT;
+  const ai = `<small class="ai-pick">AI pick</small>`;
+  const seg = (kind, opts, value, suggested) => `<div class="seg" role="radiogroup" aria-label="${kind === "image" ? "Image" : "Key points"}">${
+    opts.map(([v, txt]) => `<button type="button" role="radio" aria-checked="${v === value}" class="${v === value ? "on" : ""}${suggested === v ? " sug" : ""}"
+      data-layout-${kind}="${v}" title="${suggested === v ? "AI pick" : ""}">${esc(txt)}</button>`).join("")}</div>`;
+  return `<div class="layout-presets">${BITE_LAYOUTS.map((l) => {
+      const on = sameLayout(cur, l);
+      return `<button type="button" class="layout-opt ${on ? "on" : ""}" data-layout-preset="${l.id}" aria-pressed="${on}">${layoutIcon(l)}<span>${esc(l.label)}<small>${sameLayout(sug, l) ? ai : esc(l.hint)}</small></span></button>`;
+    }).join("")}</div>
+    <div class="layout-row"><span>Image</span>${seg("image", LAYOUT_IMAGE, cur.Image, sug && sug.Image)}</div>
+    <div class="layout-row"><span>Key points</span>${seg("kp", LAYOUT_KEY_POINTS, cur.KeyPoints, sug && sug.KeyPoints)}</div>`;
+}
+function layoutNote(cur, sug, summary, ownPoints = 0) {
+  const boxed = cur && (cur.KeyPoints === "start" || cur.KeyPoints === "end");
+  if (boxed && !ownPoints && !splitSummary(summary).points.length) return "no key points or • lines, so no Key takeaways box";
+  return sameLayout(cur, sug) ? "AI pick" : sug ? "your pick" : "";
+}
+// A click on a picker -> the new layout, or null when the click was not on one of its buttons.
+function layoutFromClick(e, cur) {
+  const preset = e.target.closest("[data-layout-preset]");
+  const img = e.target.closest("[data-layout-image]");
+  const kp = e.target.closest("[data-layout-kp]");
+  if (!preset && !img && !kp) return null;
+  const next = { ...(cur || STANDARD_LAYOUT) };
+  if (preset) { const l = BITE_LAYOUTS.find((x) => x.id === preset.dataset.layoutPreset); next.Image = l.Image; next.KeyPoints = l.KeyPoints; }
+  if (img) next.Image = img.dataset.layoutImage;
+  if (kp) next.KeyPoints = kp.dataset.layoutKp;
+  return next;
+}
+function renderLayoutPick() {
+  if (!flow || !$("layoutPick")) return;
+  $("layoutPick").innerHTML = layoutPickHTML(flow.layout, flow.suggestedLayout);
+  $("bLayoutNote").textContent = layoutNote(flow.layout, flow.suggestedLayout, flow.draft.summary);
+}
+// A small drawing of each card: image, title, key points box, text, in the card's order.
+function layoutIcon(l) {
+  const rows = [];
+  const add = (kind) => rows.push(kind);
+  if (l.Image === "top") add("img");
+  add("title");
+  if (l.KeyPoints === "start") add("kp");
+  if (l.Image === "middle") add("img");
+  add("text");
+  if (l.KeyPoints === "end") add("kp");
+  let y = 4; const parts = [];
+  for (const r of rows) {
+    if (r === "img") { parts.push(`<rect x="4" y="${y}" width="26" height="11" rx="2" fill="#9cc3ff"/>`); y += 14; }
+    else if (r === "title") { parts.push(`<rect x="4" y="${y}" width="20" height="3.5" rx="1" fill="#fff"/>`); y += 6.5; }
+    else if (r === "kp") { parts.push(`<rect x="4" y="${y}" width="26" height="8" rx="1.5" fill="none" stroke="#00d2ff" stroke-width="1.2"/>`); y += 11; }
+    else { for (let i = 0; i < (l.KeyPoints === "inline" ? 4 : 2); i++) { parts.push(`<rect x="4" y="${y}" width="${i % 2 ? 18 : 24}" height="2.2" rx="1" fill="#cbd5e1"/>`); y += 4.2; } y += 1; }
+  }
+  return `<svg viewBox="0 0 34 52" aria-hidden="true"><rect width="34" height="52" rx="4" fill="#0d1321"/>${parts.join("")}</svg>`;
+}
+$("layoutPick").addEventListener("click", (e) => {
+  if (!flow) return;
+  const next = layoutFromClick(e, flow.layout);
+  if (!next) return;
+  flow.layout = next; flow.layoutPicked = true;
+  renderLayoutPick(); renderPreview();
+});
+// The draft's suggestion, unless the author has picked their own.
+function takeSuggestedLayout() {
+  flow.suggestedLayout = (flow.bitePost && flow.bitePost.Layout) || null;
+  if (!flow.layoutPicked) flow.layout = { ...(flow.suggestedLayout || STANDARD_LAYOUT) };
+  renderLayoutPick();
 }
 
 // Drafts are kept per format and per Advanced on/off: "highlights" and "highlights+adv".
@@ -1521,7 +1637,8 @@ $("formatPick").addEventListener("click", (e) => {
 function stashFormat() {
   if (!flow || flow.streaming || !flow.draft.summary.trim()) return;
   if (flow.jobId && !flow.done) return;
-  flow.byFormat[slot()] = { draft: { ...flow.draft }, result: flow.result, generated: flow.generated, warnings: flow.warnings };
+  flow.byFormat[slot()] = { draft: { ...flow.draft }, result: flow.result, generated: flow.generated, warnings: flow.warnings,
+                            bitePost: flow.bitePost };
 }
 
 $("bAdvanced").addEventListener("change", (e) => { if (flow) switchFormat(flow.format, e.target.checked); });
@@ -1538,7 +1655,9 @@ async function switchFormat(fmt, adv = flow && flow.advanced) {
   const saved = flow.byFormat[slot()];
   if (!saved) return generate();
   flow.gen++; flow.jobId = null; flow.done = true; flow.streaming = false;
-  Object.assign(flow, { draft: { ...saved.draft }, result: saved.result, generated: saved.generated, warnings: saved.warnings });
+  Object.assign(flow, { draft: { ...saved.draft }, result: saved.result, generated: saved.generated, warnings: saved.warnings,
+                        bitePost: saved.bitePost || flow.bitePost });
+  takeSuggestedLayout();
   renderFormatPick(); setSteps("review");
   setBanner(`Showing your <b>${esc(biteLabel())}</b> draft. Edit it or publish.`, "ok");
   openEditor();
@@ -1568,7 +1687,9 @@ async function openBiteFlow(post, opts = {}) {
   flow = { post, existingBiteId: existing ? existing.id : null, format: (opts.editOnly && existing && existing.format) || opts.format || DEFAULT_BITE_FORMAT,
            advanced: !!((opts.editOnly && existing && existing.advanced) || opts.advanced), facts: [],
            byFormat: {}, gen: 0, jobId: null, lastEventId: 0, done: false, abort: null, result: null, streaming: false,
-           warnings: [], draft: { headline: "", summary: "", hashtags: [] }, generated: null };
+           warnings: [], draft: { headline: "", summary: "", hashtags: [] }, generated: null,
+           layout: (existing && existing.layout) || { ...STANDARD_LAYOUT }, layoutPicked: !!(opts.editOnly && existing && existing.layout),
+           suggestedLayout: null };
   $("biteEditor").hidden = true; $("bRegenerate").hidden = true; $("bPublish").disabled = true;
   $("bWarnings").innerHTML = ""; $("bDetails").innerHTML = ""; $("bFacts").hidden = true;
   $("footNote").textContent = "Nothing is published until you press Publish Bite. " + stgNote();
@@ -1576,6 +1697,7 @@ async function openBiteFlow(post, opts = {}) {
   renderFormatPick();
   if (opts.editOnly && existing) {
     flow.draft = { headline: existing.headline, summary: existing.summary, hashtags: existing.hashtags || [] }; flow.generated = existing.generated || null;
+    renderLayoutPick();
     setSteps("review"); setBanner("Editing your published Bite. Changes go live when you press <b>Publish Bite</b>. Pick another format to have it rewritten.", "");
     return openEditor();
   }
@@ -1679,6 +1801,7 @@ function finished(result) {
                      model: result.Model, promptVersion: result.PromptVersion,
                      format: result.Format || flow.format, advanced: !!result.Advanced };
   flow.warnings = result.Warnings || [];
+  takeSuggestedLayout();
   setSteps("review");
   // A service that predates formats ignores `Format` and always writes a paragraph (no
   // Result.Format). Label the draft as what it really is, never as the format asked for.
@@ -1763,6 +1886,7 @@ function openEditor() {
   $("bWarnings").innerHTML = warningsHTML(flow.warnings);
   $("bDetails").innerHTML = detailsHTML(flow.result, flow.format);
   // Every fact left out starts picked: the author most likely wants them in.
+  const r = flow.result;
   flow.factPicks = new Set(((r && r.Facts) || []).map((f, i) => (f.Used ? -1 : i)).filter((i) => i >= 0));
   updateEditor();
 }
@@ -1852,6 +1976,7 @@ function updateEditor() {
   $("bTCount").classList.toggle("over", !!tags.problem);
   renderKeyTerms();
   renderFacts();
+  renderLayoutPick();
   $("bPublish").disabled = !(hn > 0 && sn > 0 && hn <= LIMITS.headline && sn <= LIMITS.max && !tags.problem);
 
   const meter = $("summaryMeterFill");
@@ -1920,6 +2045,7 @@ $("bPublish").onclick = async () => {
       SourcePostId: (flow.bitePost && flow.bitePost.SourcePostId) || null,
       SourceType: (flow.bitePost && flow.bitePost.SourcePostId && flow.bitePost.SourceType) || null,
       ImageUrl: /^https?:\/\//i.test(cover) || cover.startsWith("/uploads/") ? cover : null,
+      Layout: flow.layout || null,
     });
     btn.textContent = "Publish Bite";
     if (stg.error) { btn.disabled = false; setBanner(esc(stg.error), "error"); return; }
@@ -1941,7 +2067,7 @@ $("bPublish").onclick = async () => {
     sourceArticle: old && old.sourceArticle ? old.sourceArticle : (!isFeedPost ? { title: p.title, body: p.body, bodyFormat: p.bodyFormat } : undefined),
     status: "published", authorName: p.authorName, authorRole: p.authorRole, sourceType: p.kind,
     headline, summary, hashtags, createdAt: Date.now(), likes: old ? old.likes : 0, saves: old ? old.saves : 0, views: old ? old.views : 0,
-    coverImage: biteCover, format: flow.format, advanced: !!flow.advanced,
+    coverImage: biteCover, format: flow.format, advanced: !!flow.advanced, layout: flow.layout || null,
     editedByAuthor: !gen || gen.headline !== headline || gen.summary !== summary
       || (gen.hashtags || []).join(" ") !== hashtags.join(" "), generated: gen,
     model: gen && gen.model, promptVersion: gen && gen.promptVersion, charCount: d.Summary.Length, dbBiteId,
@@ -1964,7 +2090,7 @@ $("bPublish").onclick = async () => {
     headline,
     summary,
     hashtags,
-    format: flow.format, advanced: !!flow.advanced,
+    format: flow.format, advanced: !!flow.advanced, layout: flow.layout || null,
     charCount: d.Summary.Length,
     headlineCharCount: d.Headline.Length,
     maxChars: LIMITS.max,
@@ -2433,6 +2559,7 @@ function openAdminBiteModal(log) {
   $("adminBitePhone").innerHTML = cardHTML({
     headline: bite.headline,
     summary: bite.summary,
+    layout: bite.layout || log.layout || null,
     authorName: log.authorName,
     authorRole: log.authorRole,
     sourceType: log.sourceType,
@@ -2666,6 +2793,9 @@ const cbState = {
   font: "default",
   photo: "",                // optional cover photo url/data-url
   keyPoints: [],
+  layout: { Image: "top", KeyPoints: "end" },   // where the card shows the image and key points
+  suggestedLayout: null,    // BitePost.Layout of the AI draft
+  layoutPicked: false,      // the author picked one: a new draft doesn't change it
   sourcePost: null,
   selectedPostId: null,
   sourceArticle: null,
@@ -2922,6 +3052,13 @@ function cbUpdateCoverPreview() {
   else $("cbCoverPhotoImg").removeAttribute("src");
 }
 
+function cbRenderLayoutPick() {
+  if (!$("cbLayoutPick")) return;
+  $("cbLayoutPick").innerHTML = layoutPickHTML(cbState.layout, cbState.suggestedLayout);
+  $("cbLayoutNote").textContent = layoutNote(cbState.layout, cbState.suggestedLayout, $("cbSummary2").value,
+                                             cbState.keyPoints.filter((k) => k.trim()).length);
+}
+
 function cbRenderKeyPoints() {
   const list = $("cbKeyPointsList");
   if (!list) return;
@@ -2997,6 +3134,7 @@ function cbUpdateStep2UI() {
   }
 
   cbRenderTerms();
+  cbRenderLayoutPick();
   $("cbPostBiteBtn").disabled = !(hn > 0 && sn > 0 && hn <= LIMITS.headline && sn <= LIMITS.max);
 }
 
@@ -3007,6 +3145,9 @@ function cbResetStep2Fields() {
   cbState.photoFromPost = false;
   cbState.sourceOrigChars = 0;
   cbState.keyPoints = [];
+  cbState.layout = { ...STANDARD_LAYOUT };
+  cbState.suggestedLayout = null;
+  cbState.layoutPicked = false;
   cbState.sourcePost = null;
   cbState.sourceArticle = null;
   cbState.lastPayload = null;
@@ -3135,6 +3276,8 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
   cbState.lastPayload = payload;
   cbState.result = result;
   cbState.bitePost = resJson.Data.BitePost || null;
+  cbState.suggestedLayout = (cbState.bitePost && cbState.bitePost.Layout) || null;
+  if (!cbState.layoutPicked) cbState.layout = { ...(cbState.suggestedLayout || STANDARD_LAYOUT) };
   if (savedStyle) {
     cbState.color = savedStyle.color;
     cbState.font = savedStyle.font;
@@ -3287,6 +3430,18 @@ function cbOpenPreviewModal() {
   const modeLabel = cbState.mode === "own" ? "⚡ Original Bite" : "⚡ AI Bite";
   const rSec = ($("cbSummary2").value || "").trim() ? readTimeSec(summary) : 5;
   const useBlurBg = !!(cbState.photo && cbState.color === "blur");
+  // The author's layout: own Key points (or else the summary's • lines) in a box at the start or end.
+  const lay = cbState.layout || STANDARD_LAYOUT;
+  const boxed = lay.KeyPoints === "start" || lay.KeyPoints === "end";
+  const tagLine = cbSplitTagLine(summary);   // a last line of only #tags stays at the very end
+  const split = splitSummary(tagLine.body);
+  const points = keyPoints.length ? keyPoints : split.points;
+  const inBox = boxed && points.length;
+  const bodyText = inBox ? (keyPoints.length ? tagLine.body : split.text)
+    : keyPoints.length ? keyPoints.map((k) => "• " + k).join("\n") + "\n" + tagLine.body : tagLine.body;
+  const tagsHtml = tagLine.tags.length ? `<div class="cbp-summary">${cbHighlightTags(tagLine.tags.join(" "))}</div>` : "";
+  const kpBox = inBox ? `<div class="cbp-keypoints ckp ckp-${lay.KeyPoints}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : "";
+  const photo = cbState.photo ? `<div class="cimg-mid cbp-photo"><img src="${esc(cbState.photo)}" alt=""></div>` : "";
 
   const screen = $("cbPreviewScreen");
   screen.dataset.color = cbState.color === "blur" ? "dark" : cbState.color;
@@ -3300,6 +3455,7 @@ function cbOpenPreviewModal() {
       <span class="cbp-status-pill">Not posted yet</span>
     </div>
     <div class="cbp-body">
+      ${lay.Image === "top" ? photo : ""}
       <span class="cbp-mode-pill">${modeLabel}</span>
       <div class="cbp-quote" aria-hidden="true"><svg width="26" height="20" viewBox="0 0 26 20" fill="currentColor"><path d="M10.5 0H2C.9 0 0 .9 0 2v8c0 1.1.9 2 2 2h4.2L4 20h4.5l3-8.2V2c0-1.1-.4-2-1-2zm14.5 0h-8.5c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h4.2L18.5 20H23l3-8.2V2c0-1.1-.4-2-1-2z"/></svg></div>
       <h2 class="cbp-title">${esc(title)}</h2>
@@ -3311,8 +3467,11 @@ function cbOpenPreviewModal() {
           <small>${esc(S.me.role || "BONC Member")} · just now${location ? ` · 📍 ${esc(location)}` : ""}</small>
         </div>
       </div>
-      ${keyPoints.length ? `<div class="cbp-keypoints"><div class="cbp-keypoints-lbl">Key points</div><ul>${keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-      <div class="cbp-summary">${cbHighlightTags(summary)}</div>
+      ${lay.KeyPoints === "start" ? kpBox : ""}
+      ${lay.Image === "middle" ? photo : ""}
+      <div class="cbp-summary">${cbHighlightTags(bodyText)}</div>
+      ${lay.KeyPoints === "end" ? kpBox : ""}
+      ${tagsHtml}
       <div class="cbp-readtime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${rSec} sec read</div>
     </div>
     <div class="cbp-foot">
@@ -3591,6 +3750,14 @@ function initCreateBiteTab() {
     cbInsertIntoSummary(btn.dataset.cbTermTag);
   });
 
+  $("cbLayoutPick").addEventListener("click", (e) => {
+    const next = layoutFromClick(e, cbState.layout);
+    if (!next) return;
+    cbState.layout = next; cbState.layoutPicked = true;
+    cbRenderLayoutPick();
+    if (!$("cbPreviewModal").hidden) cbOpenPreviewModal();
+  });
+  $("cbKeyPointsList").addEventListener("input", cbRenderLayoutPick);
   $("cbOpenPreviewBtn").onclick = cbOpenPreviewModal;
   if ($("cbRegenBtn")) $("cbRegenBtn").onclick = cbRegenerateCurrent;
   $("cbPreviewModal").addEventListener("click", (e) => {
@@ -3671,6 +3838,7 @@ function initCreateBiteTab() {
       languageName: cbState.language.name,
       cardColor: cbState.color,
       font: cbState.font,
+      layout: cbState.layout ? { ...cbState.layout } : null,
       createdAt: Date.now(),
       likes: old ? old.likes : 0,
       saves: old ? old.saves : 0,

@@ -1968,8 +1968,9 @@ components:
       required: [Image, KeyPoints]
       description: |
         Where a Bite's card shows its image and its key points. Nothing is rewritten: the same
-        pieces in a different order. The key points are the Summary's bullet lines (lines that
-        start with "• "); the text is its other lines.
+        pieces in a different order. The key points are the Bite's own `KeyPoints` when it has
+        any; otherwise the Summary's bullet lines (lines that start with "• "), which then leave
+        the text. With `inline`, own `KeyPoints` are the first bullets of the text.
 
         - `Image`: `top` (above the title), `middle` (between the title and the text), `hidden`.
           With no `ImageUrl` there is no image wherever it says.
