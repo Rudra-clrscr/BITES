@@ -14,6 +14,9 @@
     POST   /v1/bite/measure              the length rule applied to a headline/summary
     POST   /v1/bite/translate            a Bite translated into another language (a job too)
     GET    /v1/bite/languages            the languages a Bite can be translated into
+    POST   /v1/bite/card                 a finished Bite's card pieces, written by the model on
+                                         request: tag + callout, a comparison, or steps (a job
+                                         too; app/bite_card.py)
     GET    /health  /ready
     GET    /docs  /openapi.yaml          Swagger UI and the OpenAPI spec (always on)
     GET    /demo  /demo/samples.json     developer demo, only with DEMO_PAGE=1
@@ -71,6 +74,9 @@ from flask import (Blueprint, Response, current_app, jsonify, redirect, request,
 
 from app.bite_admin import (AUTHOR_SORTS, CHANNELS, NOTE_MAX, REASONS, REPEAT_OFFENDER_MIN, SORTS, STATUSES,
                             AdminRefused, parse_days)
+from app import bite_layout
+from app.bite_card import KINDS as CARD_KINDS
+from app.bite_card import CardRequest
 from app.bite_post import bite_post
 from app.bite_slug import bite_slug, id_start
 from app.bite_store import SaveRefused, parse as parse_bite
@@ -224,7 +230,8 @@ def _parse_article():
 
 def _with_urls(data: dict, create: bool = False) -> dict:
     """`create`: the job is followed under /v1/bite/draft, and gets Data.BitePost."""
-    kind = "translate" if data.get("Kind") == "translate" else "draft" if create else "summary"
+    kind = (data["Kind"] if data.get("Kind") in ("translate", "card")
+            else "draft" if create else "summary")
     data["StreamUrl"] = f"{request.script_root}/v1/bite/{kind}/{data['JobId']}/stream"
     if create and data.get("Kind") == "bite":
         data["BitePost"] = bite_post(data, _source_slug)
@@ -329,6 +336,11 @@ def save_draft():
     msg = "Bite posted." + (" Mentions by name are not resolved: send MentionUserIds." if by_name_only else "")
     if row.layout and not saved.get("Layout"):
         msg += " The Layout was not saved: run db/bite_layout.sql once in SSMS."
+    elif bite_layout.has_content(row.layout) and not bite_layout.has_content(saved.get("Layout")):
+        msg += (" The card's tag, callout, comparison and steps were not saved (only the positions): "
+                "run db/bite_card.sql once in SSMS.")
+    elif row.layout and row.layout["KeyPoints"] != (saved.get("Layout") or {}).get("KeyPoints"):
+        msg += ' Key points "middle" was saved as "start": run db/bite_card.sql once in SSMS.'
     return jsonify(_envelope(saved, msg)), 200
 
 
@@ -1041,6 +1053,43 @@ def translate_bite():
     return _queue(req, "Translation")
 
 
+@bp.post("/v1/bite/card")
+def write_bite_card():
+    """The small pieces of a finished Bite's card, written by the model from the Bite (the
+    author's, after any edits): `Kind` extras (a tag and a callout), comparison (two sides and a
+    "Key shift") or steps (2-4 steps and a "Takeaway"). A job like a Bite: 202 and the stream,
+    or `"Wait": true`. The author edits the answer and posts it in `Layout`. See app/bite_card.py."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _error(400, "invalid_json", "the request body must be a JSON object")
+    settings = _svc().settings
+    kind = body.get("Kind") or "extras"
+    if kind not in CARD_KINDS:
+        return _error(400, "invalid_field", f"Kind must be one of {', '.join(CARD_KINDS)}", field="Kind")
+    summary = body.get("Summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return _error(400, "invalid_field", "Summary is required and must be a non-empty string", field="Summary")
+    if length(summary) > settings.limits.max_chars:
+        return _error(400, "invalid_field", f"Summary is over the Bite limit of {settings.limits.max_chars} "
+                      "characters: a card is written from a Bite", field="Summary")
+    headline = body.get("Headline") or ""
+    if not isinstance(headline, str) or len(headline) > MAX_TITLE_CHARS:
+        return _error(400, "invalid_field", f"Headline must be a string of at most {MAX_TITLE_CHARS} characters",
+                      field="Headline")
+    source_type = body.get("SourceType") or "article"
+    if source_type not in settings.source_types:
+        return _error(400, "invalid_field", f"SourceType must be one of {', '.join(settings.source_types)}",
+                      field="SourceType")
+    content_id = body.get("ContentId")
+    if content_id is not None:
+        if isinstance(content_id, bool) or not isinstance(content_id, (str, int)):
+            return _error(400, "invalid_field", "ContentId must be a string or an integer", field="ContentId")
+        content_id = str(content_id).strip()[:MAX_CONTENT_ID_CHARS] or None
+    req = CardRequest(headline=headline.strip(), summary=summary.strip(), kind=kind,
+                      source_type=source_type, content_id=content_id)
+    return _queue(req, "Card")
+
+
 def _job_or_404(job_id: str):
     job = _svc().queue.get(job_id)
     if job is None:
@@ -1053,6 +1102,7 @@ def _job_or_404(job_id: str):
 # mixes them up still works. /v1/bite/jobs/<id> is the old name, deprecated.
 @bp.get("/v1/bite/summary/<job_id>")
 @bp.get("/v1/bite/translate/<job_id>")
+@bp.get("/v1/bite/card/<job_id>")
 @bp.get("/v1/bite/jobs/<job_id>")
 def get_job(job_id: str):
     return _get_job(job_id)
@@ -1072,6 +1122,7 @@ def _get_job(job_id: str, create: bool = False):
 
 @bp.delete("/v1/bite/summary/<job_id>")
 @bp.delete("/v1/bite/translate/<job_id>")
+@bp.delete("/v1/bite/card/<job_id>")
 @bp.delete("/v1/bite/jobs/<job_id>")
 def cancel_job(job_id: str):
     return _cancel_job(job_id)
@@ -1096,6 +1147,7 @@ def _sse(event) -> str:
 
 @bp.get("/v1/bite/summary/<job_id>/stream")
 @bp.get("/v1/bite/translate/<job_id>/stream")
+@bp.get("/v1/bite/card/<job_id>/stream")
 @bp.get("/v1/bite/jobs/<job_id>/stream")
 def stream_job(job_id: str):
     return _stream_job(job_id)

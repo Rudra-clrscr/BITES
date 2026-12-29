@@ -21,7 +21,9 @@ skipped and the save goes on. `Mentions` (handles) are not resolved: send the id
 
 Layout (since 29 Dec): where the card shows the image and the key points (app/bite_layout.py),
 one row in our own dbo.BiteLayouts (db/bite_layout.sql) in the same transaction - only once the
-login may; before that the Bite is saved without it and the answer's Layout is null.
+login may; before that the Bite is saved without it and the answer's Layout is null. The card's
+own pieces (Style, Tag, Callout, Comparison / Steps) go in the columns db/bite_card.sql adds:
+before that only the positions are saved, and the answer's Layout has no pieces.
 
 Deleting (BiteStore.delete) is the backend's soft delete: IsDeleted = 1 and DeletedAt, only by
 the author or an admin. Nothing else of a saved Bite is ever changed.
@@ -54,7 +56,9 @@ HASHTAGS_MAX = 30
 MENTIONS_MAX = 20   # MentionUserIds per Bite
 HASHTAG_MAX = 100
 TAGLINE_STYLES = ("sunny", "light", "dark", "brand")
-BACKGROUNDS = ("ocean", "sunset", "forest", "royal", "teal", "night")
+# The app's four themes (Dec 2026; midnight is its default), then the six older names: old Bites
+# and older app builds still send them. Kept as sent: the web and app draw each name.
+BACKGROUNDS = ("creative", "classic", "editorial", "midnight", "ocean", "sunset", "forest", "royal", "teal", "night")
 FONTS = ("serif", "mono", "hand", "casual", "condensed")
 # What a SourceType may be called -> where the source is looked for: "Article" = dbo.Articles, then
 # dbo.NetworkArticles; "Quick BONC" = dbo.Posts, then dbo.GroupPosts. What is STORED comes from the
@@ -249,7 +253,7 @@ DECLARE @tags TABLE (Name nvarchar(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMAR
 {tags_insert}
 DECLARE @mentioned TABLE (UserId uniqueidentifier NOT NULL PRIMARY KEY);
 {mentions_insert}
-DECLARE @notified int = 0, @laidOut bit = 0;
+DECLARE @notified int = 0, @laidOut int = 0;
 DECLARE @created TABLE (CreatedAt datetime2);
 BEGIN TRANSACTION;
 INSERT INTO dbo.Bites (BiteId, AuthorId, Title, Summary, Tagline, TaglineStyle, TaglineX, TaglineY, KeyPoints,
@@ -306,11 +310,23 @@ END
 # The card's layout, in our own table (db/bite_layout.sql). HAS_PERMS_BY_NAME is NULL while the
 # table is missing, so before the script this is skipped (the INSERT is never compiled against a
 # table that isn't there: deferred name resolution) and the Bite is saved without it.
+# The card's own columns (db/bite_card.sql) are written only once they exist: named in dynamic SQL,
+# as a batch naming a missing column fails to compile. @laidOut: 0 not saved, 1 the positions
+# only, 2 with the card's pieces.
 _LAYOUT_WRITE = """
 IF HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'INSERT') = 1
 BEGIN
-    INSERT INTO dbo.BiteLayouts (BiteId, ImagePosition, KeyPointsPosition) VALUES (@bite, %s, %s);
-    SET @laidOut = 1;
+    DECLARE @layCard int = CASE WHEN COL_LENGTH(N'dbo.BiteLayouts', N'Style') IS NOT NULL THEN 1 ELSE 0 END;
+    -- KeyPoints "middle" is allowed by the same script that adds the card's columns: before it, start.
+    DECLARE @layKp nvarchar(10) = %s;
+    IF @layCard = 0 AND @layKp = N'middle' SET @layKp = N'start';
+    DECLARE @lay nvarchar(600) = N'INSERT INTO dbo.BiteLayouts (BiteId, ImagePosition, KeyPointsPosition'
+        + CASE WHEN @layCard = 1
+               THEN N', Style, Tag, CalloutLabel, CalloutText, Blocks) VALUES (@b, @i, @k, @st, @tg, @cl, @ct, @bl);'
+               ELSE N') VALUES (@b, @i, @k);' END;
+    EXEC sp_executesql @lay, N'@b uniqueidentifier, @i nvarchar(10), @k nvarchar(10), @st nvarchar(12), @tg nvarchar(40), @cl nvarchar(30), @ct nvarchar(200), @bl nvarchar(2000)',
+         @bite, %s, @layKp, %s, %s, %s, %s, %s;
+    SET @laidOut = 1 + @layCard;
 END
 """
 # A tag already in dbo.Hashtags (the oldest row of that name, as there is no unique index) is
@@ -448,15 +464,17 @@ ORDER BY CreatedAt DESC;
 """
 SLUG_CACHE_SEC = 120
 
-# GET /v1/bites/layouts and the Layout of GET /v1/bites/{id}: the layouts of these Bites. Before
-# db/bite_layout.sql (no table, or no right to read it) the answer is no rows: every Bite is then
+# GET /v1/bites/layouts and the Layout of GET /v1/bites/{id}: the layouts of these Bites, as one
+# JSON text of their rows. `SELECT *` and FOR JSON: the same batch reads the table before and
+# after db/bite_card.sql adds the card's columns (a missing column would not compile). Before
+# db/bite_layout.sql (no table, or no right to read it) the answer is NULL: every Bite is then
 # the standard card, as before.
 _LAYOUTS_SQL = """
 SET NOCOUNT ON;
 IF HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'SELECT') = 1
-    SELECT BiteId, ImagePosition, KeyPointsPosition FROM dbo.BiteLayouts WHERE BiteId IN ({ids});
+    SELECT (SELECT * FROM dbo.BiteLayouts WHERE BiteId IN ({ids}) FOR JSON PATH);
 ELSE
-    SELECT TOP 0 CAST(NULL AS uniqueidentifier), CAST(NULL AS nvarchar(10)), CAST(NULL AS nvarchar(10));
+    SELECT CAST(NULL AS nvarchar(max));
 """
 # A layout never changes once saved, so a found one is kept long; "none" is asked again sooner, as
 # a Bite saved by another copy of the service, or the table made later, would then show up.
@@ -616,8 +634,9 @@ class BiteStore:
             elif key not in ask:
                 ask.append(key)
         if ask:
-            rows = self._run(_LAYOUTS_SQL.format(ids=", ".join(["%s"] * len(ask))), tuple(ask), all_rows=True) or []
-            found = {str(r[0]).lower(): {"Image": str(r[1]), "KeyPoints": str(r[2])} for r in rows}
+            row = self._run(_LAYOUTS_SQL.format(ids=", ".join(["%s"] * len(ask))), tuple(ask))
+            rows = json.loads(row[0]) if row and row[0] else []
+            found = {str(r.get("BiteId")).lower(): bite_layout.from_row(r) for r in rows if isinstance(r, dict)}
             if len(self._layouts) + len(ask) > LAYOUT_CACHE_MAX:
                 self._layouts.clear()
             for key in ask:
@@ -652,10 +671,15 @@ class BiteStore:
         params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags, *row.mention_ids,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
                   key_points, row.image_url, row.background, row.font, row.location,
-                  *((row.layout["Image"], row.layout["KeyPoints"]) if row.layout else ()))
+                  *((row.layout["KeyPoints"], row.layout["Image"], *bite_layout.to_columns(row.layout))
+                    if row.layout else ()))
         created, source_type, source_author, source_slug, linked, notified, laid_out = self._run(
             sql, params, before=lambda cur: self._check_widths(cur, row, key_points))
-        layout = dict(row.layout) if row.layout and laid_out else None
+        layout = (bite_layout.full(row.layout) if laid_out == 2
+                  else bite_layout.full({"Image": row.layout["Image"],
+                                         "KeyPoints": "start" if row.layout["KeyPoints"] == "middle"
+                                         else row.layout["KeyPoints"]})
+                  if laid_out == 1 and row.layout else None)
         if layout and not dry_run:
             self._layouts[bite_id.lower()] = (self._clock(), dict(layout))
         log.info("bite %s %s for member %s (%d hashtags)", bite_id, "checked (dry run)" if dry_run else "saved",

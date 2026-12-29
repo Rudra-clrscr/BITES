@@ -1,21 +1,29 @@
-# Bite layouts: for the app and site developers
+# Bite layouts and cards: for the app and site developers
 
 From 29 Dec 2026, before posting a Bite the author can choose where the card shows its **image**
-and its **key points**. The model writes the Bite as before. The layout only changes the order
-of the pieces; it doesn't change their content. The designs are in `design/bte posiioning theme`.
+and its **key points**, and give the card its own pieces: a **tag**, a **callout** box, and a
+**comparison** or **steps** block. Every card uses one **theme** (section 6). The model writes the
+Bite as before; the pieces are written on request (section 5), and the author edits all of it.
+The designs are in `design/bte posiioning theme`.
 
 ## 1. The layout object
 
 ```json
-"Layout": { "Image": "middle", "KeyPoints": "start" }
+"Layout": { "Image": "middle", "KeyPoints": "start",
+            "Style": "standard", "Tag": "Market pulse",
+            "Callout": { "Label": "Key metric", "Text": "70-80% AI resolution" },
+            "Comparison": null, "Steps": null }
 ```
+
+The positions (`Image`, `KeyPoints`) are below. The card's pieces are in section 5.
 
 | Field | Value | What the card shows |
 |---|---|---|
 | `Image` | `top` | The image above the title (today's card) |
 | | `middle` | The image between the title and the text |
 | | `hidden` | No image, even when the Bite has an `ImageUrl` |
-| `KeyPoints` | `start` | A "Key takeaways" box right under the title |
+| `KeyPoints` | `start` | A "Key takeaways" box right under the title: above the image when the image is in the `middle` |
+| | `middle` | The box right under the image, before the text. With the image on `top` or `hidden`, where `start` is |
 | | `end` | The box after the text |
 | | `inline` | No box: the bullet lines stay in the text where they are |
 
@@ -55,7 +63,20 @@ same object.
 
 The other combinations are allowed too, for example `top` + `start`.
 
+**The app's key points choice** (with the image between the title and the text, `Image: "middle"`):
+
+| App label | `KeyPoints` | Order on the card |
+|---|---|---|
+| At the top | `start` | title, key takeaways, image, text |
+| In the middle | `middle` | title, image, key takeaways, text |
+| At the end | `end` | title, image, text, key takeaways |
+
+`middle` is saved once `db/bite_card.sql` has run on the database; before that it is saved as
+`start` and the save's `Layout` says `start`.
+
 ## 3. The calls
+
+(Section 5 adds the card's pieces to the same flow.)
 
 1. **Create the draft:** `POST /v1/bite/draft` (no change). When it's done, `Data.BitePost.Layout`
    holds a suggested layout to open the picker with. The suggestion comes from the Bite's text,
@@ -90,7 +111,69 @@ Base URLs: `https://boncaistageapi.boncnetwork.com/svm/bites` (staging) and
 
 ## 4. Not in this version
 
-- Comparison (before and after) and step-by-step cards. These need the model to write new
-  content.
 - The Glance designs (quote, progress bar, two photos).
 - Changing the layout after the Bite is posted.
+
+## 5. The card's pieces: tag, callout, comparison, steps
+
+| Field | What the card shows | Where |
+|---|---|---|
+| `Tag` | A cyan chip, upper case: "⚡ MARKET PULSE". At most 30 characters. | Right above the title |
+| `Callout` | A box: the `Label` in cyan upper case with a colon ("KEY METRIC:"), then the `Text`. Labels: Key metric, Highlight, Takeaway, Key shift, Protocol, or the author's own. | At the end of the card, after the text and any box at the end |
+| `Style: "comparison"` + `Comparison` | Two columns: `Left` (the old way, amber border) and `Right` (the new way, cyan border). Each has an upper-case `Label` and 1 to 4 `Items` as bullets. | In the key points' place |
+| `Style: "steps"` + `Steps` | Numbered boxes "01", "02"... each with a bold `Title` and a smaller `Text`. 2 to 5 steps. | In the key points' place |
+
+With `Style` comparison or steps, the block takes the key points' place: at the start (`KeyPoints`
+`start` or `inline`), under the image (`middle`) or at the end (`end`). The Summary's `• ` lines are then **not** shown,
+because the block says them; the other lines of the Summary are the text as usual. Any field can be
+null: show nothing for it.
+
+**Writing them with AI** (from the finished Bite, never the article; a few seconds each):
+
+```
+POST /v1/bite/card
+{ "Headline": "...", "Summary": "<the Bite as edited>", "Kind": "extras", "Wait": true }
+```
+
+| `Kind` | `Data.Result` has |
+|---|---|
+| `extras` | `Tag` and `Callout` |
+| `comparison` | `Comparison` and a "Key shift" `Callout` |
+| `steps` | `Steps` and a "Takeaway" `Callout` |
+
+Our demo asks for `extras` as soon as the draft is ready, and for `comparison` or `steps` when the
+author first picks that card. Copy the answer into the author's `Layout`; they can change every word.
+`Warnings` in the answer:
+- `number_not_in_source`: a figure the Bite doesn't have; ask the author to check it.
+- `sides_alike`: both sides say the same thing. This happens when the Bite has no real before and
+  after; tell the author to edit it or pick another card.
+
+**Saving:** send them in `Layout` with `POST /v1/bite/draft/save`. Limits: Tag 30, Callout label
+24 and text 120, side label 24, item 60, step title 50 and text 100 characters. If `Style` is
+comparison or steps, the block is required (`400` with `field: "Layout"` otherwise). Before
+`db/bite_card.sql` has run on a database, only the positions are saved and the save's `Message` says so.
+
+## 6. The theme (one card for every Bite)
+
+| Token | Value |
+|---|---|
+| Page background | `#090D14` |
+| Card | `#0D1321` |
+| Panels (callout, steps) | `#131B2C`, border `#1F2A3D` |
+| Headline text | `#FFFFFF` |
+| Body text | `#CBD5E1` |
+| Meta text | `#94A3B8` |
+| Accent (tag chip, labels, Key takeaways box, "Read full post") | `#00D2FF` |
+| Comparison's left side | `#F5B301` (amber) |
+| Font | Inter |
+| Headline | Inter Bold 20 |
+| Body | Inter Regular 15 |
+| Meta and tags | Inter Medium 12 |
+
+**Background** names: the app's four themes `creative`, `classic`, `editorial` and `midnight`
+(its default), and the six older ones (`ocean`, `sunset`, `forest`, `royal`, `teal`, `night`) for
+Bites saved before them. The save returns the name as sent; draw each one in its own colours.
+
+The same card size and action bar for every layout. The author's Background and Font choices still
+style the cover's text card (a Bite with no photo), not the card itself. Our demo's styles are in
+`bite_service/app/static/bonc/bonc.css` (search for "The BONC Bite theme").

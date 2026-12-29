@@ -51,6 +51,8 @@ tags:
     description: Create a Bite and follow it
   - name: Translation
     description: Translate a finished Bite into another language, on request
+  - name: Bite card
+    description: "The card's own pieces (tag, callout, comparison, steps), written by the model from a finished Bite on request, then saved in `Layout`."
   - name: Length rule
   - name: Health
   - name: Share
@@ -494,7 +496,7 @@ paths:
                 TaglineY: {type: number, minimum: -1, maximum: 1}
                 KeyPoints: {type: array, maxItems: 3, items: {type: string, maxLength: 100}}
                 ImageUrl: {type: string, description: "An uploaded photo path (/uploads/...) or an https link."}
-                Background: {type: string, enum: [ocean, sunset, forest, royal, teal, night]}
+                Background: {type: string, enum: [creative, classic, editorial, midnight, ocean, sunset, forest, royal, teal, night], description: "The app's themes creative, classic, editorial, midnight (its default); the six older names still work. Returned as sent."}
                 Font: {type: string, enum: [serif, mono, hand, casual, condensed]}
                 Location: {type: string, maxLength: 200}
                 Hashtags: {type: array, maxItems: 30, items: {type: string, maxLength: 100}}
@@ -640,6 +642,71 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/JobNotFound"}
+
+  /v1/bite/card:
+    post:
+      tags: [Bite card]
+      summary: Write a Bite card's pieces (tag + callout, comparison, or steps)
+      description: |
+        Written by the model from the **finished Bite** (the author's, after any edits), never
+        from the article, so it says only what the Bite says. The summary is not changed or
+        slowed: call this only when the author wants these pieces. One short model call, in the
+        same queue as Bites: `202` and follow `StreamUrl` / `GET /v1/bite/card/{JobId}`, or send
+        `"Wait": true` for the answer in one call (a few seconds).
+
+        | `Kind` | `Result` has |
+        |---|---|
+        | `extras` (default) | `Tag` (1-3 words, "Market pulse") and `Callout` (`Label`: Key metric, Highlight, Takeaway or Key shift; `Text`: one line) |
+        | `comparison` | `Comparison` (`Left` / `Right`: a `Label` and 1-4 `Items`, as many on each side) and a "Key shift" `Callout` |
+        | `steps` | `Steps` (2-4, each a `Title` and a `Text`) and a "Takeaway" `Callout` |
+
+        The author edits them; `POST /v1/bite/draft/save` keeps them in `Layout` (with `Style`
+        `comparison` or `steps` for those two). `Warnings` flags a figure the Bite does not have
+        (`number_not_in_source`).
+      operationId: writeBiteCard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Summary]
+              properties:
+                Kind: {type: string, enum: [extras, comparison, steps], default: extras}
+                Headline: {type: string}
+                Summary: {type: string, description: "The Bite's text, at most 750 characters."}
+                ContentId: {type: string, description: "The source's id: a second ask for the same Bite and Kind joins the first job."}
+                SourceType: {type: string, enum: [article, network_article, post, group_post]}
+                Wait: {type: boolean, default: false}
+            example:
+              Kind: extras
+              Headline: AI Disruption in BPO & ITES
+              Summary: "AI voice agents now resolve 70-80% of routine calls.\n• Back-office teams cut by 30-60%\n• 600,000 roles exposed by 2027"
+              Wait: true
+      responses:
+        "200":
+          description: "With `Wait`: the finished job; the pieces are in `Data.Result`."
+          content:
+            application/json:
+              example:
+                Success: true
+                Message: Card ready.
+                Data:
+                  Kind: card
+                  Status: succeeded
+                  Result:
+                    Kind: extras
+                    Tag: Market pulse
+                    Callout: {Label: Key metric, Text: 70-80% of routine calls resolved by AI}
+                    Comparison: null
+                    Steps: null
+                    Language: en
+                    Warnings: []
+                    PromptVersion: bite-card-v1
+        "202": {description: "Queued: follow `StreamUrl`, or poll `GET /v1/bite/card/{JobId}`."}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "422": {description: "`invalid_output`: the model's answer could not be used twice in a row. Write the pieces by hand."}
+        "503": {description: "`queue_full`: try again shortly."}
 
   /v1/bite/translate:
     post:
@@ -1967,15 +2034,28 @@ components:
       nullable: true
       required: [Image, KeyPoints]
       description: |
-        Where a Bite's card shows its image and its key points. Nothing is rewritten: the same
+        **The card's pieces** (all optional; null / `standard` when the Bite has none):
+        - `Style`: `standard`, `comparison` (the key points shown as two sides: `Comparison`)
+          or `steps` (numbered steps: `Steps`). The block takes the key points' place
+          (`KeyPoints` start, middle or end; `inline` counts as start), and the Summary's bullet lines are
+          not shown: the block says them.
+        - `Tag`: a chip above the title, at most 30 characters ("Market pulse").
+        - `Callout`: `{Label, Text}`, a box at the end of the card ("Key metric: 70-80% AI resolution").
+        Write them with `POST /v1/bite/card`. Saved only once `db/bite_card.sql` has run on the
+        database; before that the positions are saved alone and the save's `Message` says so.
+
+        **Positions.** Where a Bite's card shows its image and its key points. Nothing is rewritten: the same
         pieces in a different order. The key points are the Bite's own `KeyPoints` when it has
         any; otherwise the Summary's bullet lines (lines that start with "• "), which then leave
         the text. With `inline`, own `KeyPoints` are the first bullets of the text.
 
         - `Image`: `top` (above the title), `middle` (between the title and the text), `hidden`.
           With no `ImageUrl` there is no image wherever it says.
-        - `KeyPoints`: `start` (a "Key takeaways" box under the title), `end` (the box after the
-          text), `inline` (no box: the bullets stay in the text where they are).
+        - `KeyPoints`: `start` (a "Key takeaways" box under the title: above the image when the
+          image is in the middle), `middle` (the box right under the image, before the text; where
+          `start` is when the image is on top or hidden), `end` (the box after the text), `inline`
+          (no box: the bullets stay in the text where they are). The app's "At the top", "In the
+          middle" and "At the end" are `start`, `middle` and `end` with `Image` `middle`.
 
         The four cards of the design: standard `top`/`end`, title first `middle`/`end`, key points
         first `middle`/`start`, text only `hidden`/`inline`. In `BitePost` it is a suggestion from
@@ -1983,8 +2063,39 @@ components:
         layout saved, show the standard card.
       properties:
         Image: {type: string, enum: [top, middle, hidden]}
-        KeyPoints: {type: string, enum: [start, end, inline]}
-      example: {Image: middle, KeyPoints: start}
+        KeyPoints: {type: string, enum: [start, middle, end, inline]}
+        Style: {type: string, enum: [standard, comparison, steps], default: standard}
+        Tag: {type: string, nullable: true, maxLength: 30}
+        Callout:
+          type: object
+          nullable: true
+          properties:
+            Label: {type: string, maxLength: 24, description: "Key metric, Highlight, Takeaway, Key shift, or the author's own"}
+            Text: {type: string, maxLength: 120}
+        Comparison:
+          type: object
+          nullable: true
+          description: Required with `Style` comparison.
+          properties:
+            Left: {type: object, properties: {Label: {type: string, maxLength: 24}, Items: {type: array, minItems: 1, maxItems: 4, items: {type: string, maxLength: 60}}}}
+            Right: {type: object, properties: {Label: {type: string, maxLength: 24}, Items: {type: array, minItems: 1, maxItems: 4, items: {type: string, maxLength: 60}}}}
+        Steps:
+          type: array
+          nullable: true
+          minItems: 2
+          maxItems: 5
+          description: Required with `Style` steps.
+          items: {type: object, properties: {Title: {type: string, maxLength: 50}, Text: {type: string, maxLength: 100}}}
+      example:
+        Image: top
+        KeyPoints: start
+        Style: comparison
+        Tag: Strategy
+        Callout: {Label: Key shift, Text: Automation absorbs routine tasks}
+        Comparison:
+          Left: {Label: Legacy ops, Items: [Full manual inbound, Manual back-office]}
+          Right: {Label: AI-driven, Items: [70-90% automated, 30-60% automated]}
+        Steps: null
 
     DraftEnvelope:
       allOf:

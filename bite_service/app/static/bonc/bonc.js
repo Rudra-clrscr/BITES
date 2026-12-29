@@ -646,7 +646,7 @@ function stgBiteBody({ headline, summary, hashtags, tagline, keyPoints, location
   };
   if (tagline) body.Tagline = tagline;
   // Where the card shows the image and key points: the author's pick (BitePost.Layout to start from).
-  const layout = cbState.layout || base.Layout;
+  const layout = layoutForSave(cbState.layout || base.Layout);
   if (layout) body.Layout = layout;
   // Only an uploaded path or a web link: the backend refuses a photo picked from the laptop (data:).
   if (/^https?:\/\//i.test(photo) || photo.startsWith("/uploads/")) body.ImageUrl = photo;
@@ -797,13 +797,161 @@ const BITE_LAYOUTS = [
   { id: "text_only", label: "Text only", hint: "No image", Image: "hidden", KeyPoints: "inline" },
 ];
 const LAYOUT_IMAGE = [["top", "Top"], ["middle", "Middle"], ["hidden", "Hidden"]];
-const LAYOUT_KEY_POINTS = [["start", "Start"], ["end", "End"], ["inline", "In the text"]];
+// "middle": the box right under the image (the app's "In the middle"); with no image there, where start is.
+const LAYOUT_KEY_POINTS = [["start", "At the top"], ["middle", "In the middle"], ["end", "At the end"], ["inline", "In the text"]];
 const STANDARD_LAYOUT = { Image: "top", KeyPoints: "end" };
 
 function splitSummary(summary) {
   const lines = String(summary || "").split("\n").map((l) => l.trim()).filter(Boolean);
   return { text: lines.filter((l) => !l.startsWith("•")).join("\n"),
            points: lines.filter((l) => l.startsWith("•")).map((l) => l.replace(/^•\s*/, "")).filter(Boolean) };
+}
+
+// The card's own pieces (app/bite_card.py, app/bite_layout.py): a tag chip above the title, a
+// callout box at the end, and with Style comparison / steps a block in the key points' place.
+const CALLOUT_LABELS = ["Key metric", "Highlight", "Takeaway", "Key shift", "Protocol"];
+function cardTagHTML(lay) { return lay && lay.Tag ? `<span class="ctag">⚡ ${esc(lay.Tag)}</span>` : ""; }
+function cardCalloutHTML(lay) {
+  const c = lay && lay.Callout;
+  return c && String(c.Text || "").trim()
+    ? `<div class="ccallout"><b>${esc(c.Label || "Highlight")}</b><span>${esc(c.Text)}</span></div>` : "";
+}
+function cardBlockHTML(lay, fmt = esc) {
+  if (!lay) return "";
+  if (lay.Style === "comparison" && lay.Comparison) {
+    const side = (sd, cls) => `<div class="ccmp-side ${cls}"><b>${esc((sd && sd.Label) || "")}</b><ul>${
+      ((sd && sd.Items) || []).filter((i) => String(i).trim()).map((i) => `<li>${fmt(i)}</li>`).join("")}</ul></div>`;
+    return `<div class="ccmp">${side(lay.Comparison.Left, "l")}${side(lay.Comparison.Right, "r")}</div>`;
+  }
+  if (lay.Style === "steps" && Array.isArray(lay.Steps) && lay.Steps.length) {
+    return `<ol class="csteps">${lay.Steps.filter((x) => String(x.Title || "").trim()).map((x, i) =>
+      `<li><span class="n">${String(i + 1).padStart(2, "0")}</span><div><b>${fmt(x.Title)}</b>${
+        x.Text ? `<small>${fmt(x.Text)}</small>` : ""}</div></li>`).join("")}</ol>`;
+  }
+  return "";
+}
+// What POST /v1/bite/draft/save accepts: empty pieces dropped, a block it can't show -> standard.
+function layoutForSave(lay) {
+  if (!lay) return null;
+  const line = (v) => String(v || "").replace(/\s+/g, " ").trim();
+  const out = { Image: lay.Image, KeyPoints: lay.KeyPoints, Style: lay.Style || "standard",
+                Tag: line(lay.Tag).slice(0, 30) || null, Callout: null, Comparison: null, Steps: null };
+  if (lay.Callout && line(lay.Callout.Text)) {
+    out.Callout = { Label: line(lay.Callout.Label).slice(0, 24) || "Highlight", Text: line(lay.Callout.Text).slice(0, 120) };
+  }
+  const items = (a) => (a || []).map((x) => line(x).slice(0, 60)).filter(Boolean).slice(0, 4);
+  if (out.Style === "comparison") {
+    const c = lay.Comparison || {};
+    const L = { Label: line(c.Left && c.Left.Label).slice(0, 24) || "Before", Items: items(c.Left && c.Left.Items) };
+    const R = { Label: line(c.Right && c.Right.Label).slice(0, 24) || "After", Items: items(c.Right && c.Right.Items) };
+    if (L.Items.length && R.Items.length) out.Comparison = { Left: L, Right: R }; else out.Style = "standard";
+  } else if (out.Style === "steps") {
+    const st = (lay.Steps || []).map((x) => ({ Title: line(x.Title).slice(0, 50), Text: line(x.Text).slice(0, 100) }))
+      .filter((x) => x.Title).slice(0, 5);
+    if (st.length >= 2) out.Steps = st; else out.Style = "standard";
+  }
+  return out;
+}
+
+// The card editor under the layout picker: the card's style, its tag and callout, and the
+// comparison or steps - each written by the model on request (POST /v1/bite/card), all editable.
+// `st` is the editor's state (flow or cbState): st.layout, st.cardBusy, st.cardNote.
+function cardEditorHTML(st) {
+  const lay = st.layout || STANDARD_LAYOUT;
+  const style = lay.Style || "standard";
+  const busy = st.cardBusy;
+  const c = lay.Callout || {};
+  const cmp = lay.Comparison || { Left: { Label: "", Items: [] }, Right: { Label: "", Items: [] } };
+  const steps = (lay.Steps || []).map((x) => x.Text ? `${x.Title}: ${x.Text}` : x.Title).join("\n");
+  const aiBtn = (kind, text) => `<button type="button" class="btn btn-outline xs" data-card-ai="${kind}" ${busy ? "disabled" : ""}>${
+    busy === kind ? "⏳ Writing…" : text}</button>`;
+  const seg = [["standard", "Standard"], ["comparison", "Comparison"], ["steps", "Steps"]].map(([v, t]) =>
+    `<button type="button" role="radio" aria-checked="${v === style}" class="${v === style ? "on" : ""}" data-card-style="${v}">${t}</button>`).join("");
+  return `<div class="layout-row"><span>Card</span><div class="seg" role="radiogroup" aria-label="Card style">${seg}</div></div>
+    ${style === "comparison" ? `<div class="card-ed-cmp">
+      ${["Left", "Right"].map((k) => `<div class="card-ed-side ${k === "Left" ? "l" : "r"}">
+        <input class="input sm" data-card-field="${k}Label" maxlength="24" placeholder="${k === "Left" ? "Before / Legacy ops" : "After / AI-driven"}" value="${esc(cmp[k] && cmp[k].Label || "")}">
+        <textarea class="input sm" rows="4" data-card-field="${k}Items" placeholder="One point per line (up to 4)">${esc(((cmp[k] && cmp[k].Items) || []).join("\n"))}</textarea>
+      </div>`).join("")}</div>
+      <div class="card-ed-ai">${aiBtn("comparison", "✨ Write the comparison with AI")}</div>` : ""}
+    ${style === "steps" ? `<textarea class="input sm card-ed-steps" rows="4" data-card-field="Steps" placeholder="One step per line - Title: what to do (2 to 5)">${esc(steps)}</textarea>
+      <div class="card-ed-ai">${aiBtn("steps", "✨ Write the steps with AI")}</div>` : ""}
+    <div class="card-ed-row"><span>Tag</span><input class="input sm" data-card-field="Tag" maxlength="30" placeholder="e.g. Market pulse" value="${esc(lay.Tag || "")}"></div>
+    <div class="card-ed-row"><span>Callout</span><select class="select sm" data-card-field="CalloutLabel">${
+      CALLOUT_LABELS.map((l) => `<option ${l === (c.Label || "Key metric") ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <input class="input sm" data-card-field="CalloutText" maxlength="120" placeholder="One line, e.g. 70-80% AI resolution" value="${esc(c.Text || "")}"></div>
+    <div class="card-ed-ai">${aiBtn("extras", "✨ Suggest tag & callout")}<span class="card-ed-note ${st.cardNoteKind || ""}">${esc(st.cardNote || "")}</span></div>`;
+}
+// An edit in the card editor -> st.layout. Only the preview is drawn again (the editor keeps focus).
+function cardEditorInput(e, st) {
+  const f = e.target.dataset.cardField;
+  if (!f) return false;
+  const v = e.target.value;
+  const lay = st.layout = { ...(st.layout || STANDARD_LAYOUT) };
+  if (f === "Tag") lay.Tag = v;
+  else if (f === "CalloutLabel" || f === "CalloutText") {
+    lay.Callout = { ...(lay.Callout || { Label: "Key metric", Text: "" }), [f === "CalloutLabel" ? "Label" : "Text"]: v };
+  } else if (/^(Left|Right)(Label|Items)$/.test(f)) {
+    const side = f.startsWith("Left") ? "Left" : "Right";
+    const cmp = lay.Comparison = JSON.parse(JSON.stringify(lay.Comparison || { Left: { Label: "", Items: [] }, Right: { Label: "", Items: [] } }));
+    if (f.endsWith("Label")) cmp[side].Label = v; else cmp[side].Items = v.split("\n");
+  } else if (f === "Steps") {
+    lay.Steps = v.split("\n").filter((l) => l.trim()).map((l) => {
+      const i = l.indexOf(":");
+      return i > 0 ? { Title: l.slice(0, i).trim(), Text: l.slice(i + 1).trim() } : { Title: l.trim(), Text: "" };
+    });
+  }
+  return true;
+}
+// POST /v1/bite/card for this editor's Bite, merged into st.layout. `bite()` gives its Title and
+// Summary now; `redraw()` draws the editor and the preview again.
+async function cardAI(st, kind, bite, redraw, alive = () => true) {
+  const b = bite();
+  if (!String(b.summary || "").trim()) { st.cardNote = "Write the Bite first."; st.cardNoteKind = "warn"; redraw(); return; }
+  st.cardBusy = kind; st.cardNote = ""; redraw();
+  try {
+    const r = await fetch("/v1/bite/card", { method: "POST", headers: headers(true),
+      body: JSON.stringify({ Headline: b.headline || "", Summary: b.summary, Kind: kind, Wait: true }) });
+    const body = await r.json();
+    if (!alive()) return;
+    if (!body.Success) throw new Error(body.Message || `the service answered ${r.status}`);
+    const res = body.Data.Result || {};
+    const lay = st.layout = { ...(st.layout || STANDARD_LAYOUT) };
+    if (kind === "extras") { if (res.Tag) lay.Tag = res.Tag; if (res.Callout) lay.Callout = res.Callout; }
+    else if (kind === "comparison") { lay.Comparison = res.Comparison; lay.Style = "comparison"; if (res.Callout) lay.Callout = res.Callout; }
+    else { lay.Steps = res.Steps; lay.Style = "steps"; if (res.Callout) lay.Callout = res.Callout; }
+    const added = (res.Warnings || []).find((w) => w.Code === "number_not_in_source");
+    const alike = (res.Warnings || []).some((w) => w.Code === "sides_alike");
+    st.cardNote = alike ? "This Bite has no clear before and after: edit the two sides, or pick another card."
+      : added ? `Check ${added.Values.join(", ")}: not in your Bite.`
+      : `Written by AI in ${Math.round(((res.Timing || {}).TotalMs || 0) / 100) / 10}s. Edit anything.`;
+    st.cardNoteKind = added || alike ? "warn" : "ok";
+  } catch (err) {
+    if (!alive()) return;
+    st.cardNote = `AI couldn't write it (${err.message}). Type it yourself.`; st.cardNoteKind = "warn";
+  }
+  st.cardBusy = null; redraw();
+}
+// Wires a card editor element to its state.
+function wireCardEditor(el, getSt, bite, redraw, drawPreview) {
+  el.addEventListener("input", (e) => { const st = getSt(); if (st && cardEditorInput(e, st)) drawPreview(); });
+  el.addEventListener("change", (e) => { const st = getSt(); if (st && e.target.tagName === "SELECT" && cardEditorInput(e, st)) drawPreview(); });
+  el.addEventListener("click", (e) => {
+    const st = getSt(); if (!st) return;
+    const sty = e.target.closest("[data-card-style]");
+    const ai = e.target.closest("[data-card-ai]");
+    if (sty) {
+      const v = sty.dataset.cardStyle;
+      st.layout = { ...(st.layout || STANDARD_LAYOUT), Style: v };
+      redraw();
+      // The block is written by the model the first time it is picked.
+      if ((v === "comparison" && !st.layout.Comparison) || (v === "steps" && !(st.layout.Steps || []).length)) {
+        cardAI(st, v, bite, redraw, () => getSt() === st);
+      }
+    } else if (ai && !st.cardBusy) {
+      cardAI(st, ai.dataset.cardAi, bite, redraw, () => getSt() === st);
+    }
+  });
 }
 
 function cardHTML(d) {
@@ -820,15 +968,19 @@ function cardHTML(d) {
   // the Bite has no hashtag chips).
   const tl = lay && !d.streaming ? cbSplitTagLine(d.summary || "") : null;
   const sum = tl ? tl.body : d.summary;
-  const parts = kpPos === "start" || kpPos === "end"
+  // Style comparison / steps: the block takes the key points' place and says them.
+  const block = cardBlockHTML(lay, (t) => markNumbers(t, d.flagged));
+  const parts = !block && (kpPos === "start" || kpPos === "middle" || kpPos === "end")
     ? (own.length ? { text: sum, points: own } : splitSummary(sum)) : null;
   const boxed = parts && parts.points.length ? parts : null;
-  const bodyText = boxed ? boxed.text
+  const bodyText = block ? splitSummary(sum).text : boxed ? boxed.text
     : lay && own.length ? own.map((k) => "• " + k).join("\n") + "\n" + (sum || "") : sum;
+  const kpAt = block ? (kpPos === "end" || kpPos === "middle" ? kpPos : "start") : kpPos;
   const tagTail = tl && tl.tags.length && !(d.hashtags || []).length ? `<div class="cbody empty">${esc(tl.tags.join(" "))}</div>` : "";
-  const body = bodyText ? summaryHTML(bodyText, d.flagged, d.streaming && !(boxed && kpPos === "end"))
-    : boxed ? "" : `<span class="ph">${d.streaming ? "…" : "The summary appears here, word by word."}</span>`;
-  const kpBox = boxed ? `<div class="cbp-keypoints ckp ckp-${kpPos}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${
+  const body = bodyText ? summaryHTML(bodyText, d.flagged, d.streaming && !((boxed || block) && kpAt === "end"))
+    : boxed || block ? "" : `<span class="ph">${d.streaming ? "…" : "The summary appears here, word by word."}</span>`;
+  const kpBox = block ? `<div class="ckp-block ckp-${kpAt}">${block}</div>`
+    : boxed ? `<div class="cbp-keypoints ckp ckp-${kpPos}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${
     boxed.points.map((k) => `<li>${markNumbers(k, d.flagged)}</li>`).join("")}</ul></div>` : "";
   const bars = d.total ? `<div class="bars ${d.isPaused ? "paused" : ""}">${Array.from({ length: d.total }, (_, i) =>
     `<i class="${i < d.index ? "done" : i === d.index ? "now" : ""}" ${i === d.index ? `style="--dur:${d.readTime}s"` : ""}></i>`).join("")}</div>` : "";
@@ -867,9 +1019,9 @@ function cardHTML(d) {
       ${topActions}
       <span class="cpill">${d.total ? `${d.index + 1} / ${d.total}` : "Preview"}</span>
     </div>
-    ${imgPos === "top" ? coverHtml : ""}
+    ${imgPos !== "top" ? "" : lay && coverImg ? `<div class="cimg-mid cimg-top"><img src="${esc(coverImg)}" alt="${esc(d.headline || "Bite image")}" /></div>` : coverHtml}
     <div class="cscroll">
-    <span class="cchip">Summary of ${esc(d.authorName || "this member")}'s ${label}</span>
+    ${lay && lay.Tag ? cardTagHTML(lay) : `<span class="cchip">Summary of ${esc(d.authorName || "this member")}'s ${label}</span>`}
     <div class="chead ${d.streaming && !d.summary ? "caret" : ""}">${head}</div>
     ${d.tagline ? `<div class="cchip" style="background:rgba(245,179,1,0.12);color:#fde68a;border-color:rgba(245,179,1,0.3)">${esc(d.tagline)}</div>` : ""}
     <div class="cauthor">
@@ -877,10 +1029,12 @@ function cardHTML(d) {
       <div><div class="n">${esc(d.authorName)}</div><div class="r">${esc(d.authorRole ? d.authorRole + " · " : "")}${esc(ago(d.createdAt || Date.now()))}${d.location ? ` · 📍 ${esc(d.location)}` : ""}${d.languageName ? ` · 🌐 ${esc(d.languageName)}` : ""}</div></div>
     </div>
     ${!lay && Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-    ${kpPos === "start" ? kpBox : ""}
+    ${kpAt === "start" ? kpBox : ""}
     ${midImage}
+    ${kpAt === "middle" ? kpBox : ""}
     <div class="cbody bsum${boxed && !bodyText ? " empty" : ""}">${body}</div>
-    ${kpPos === "end" ? kpBox : ""}
+    ${kpAt === "end" ? kpBox : ""}
+    ${cardCalloutHTML(lay)}
     ${tagTail}
     ${hashtagsHTML(d.hashtags)}
     ${d.isStory && d.summary ? (d.translatedFrom
@@ -1557,7 +1711,7 @@ function layoutPickHTML(cur, sug) {
     <div class="layout-row"><span>Key points</span>${seg("kp", LAYOUT_KEY_POINTS, cur.KeyPoints, sug && sug.KeyPoints)}</div>`;
 }
 function layoutNote(cur, sug, summary, ownPoints = 0) {
-  const boxed = cur && (cur.KeyPoints === "start" || cur.KeyPoints === "end");
+  const boxed = cur && cur.KeyPoints !== "inline";
   if (boxed && !ownPoints && !splitSummary(summary).points.length) return "no key points or • lines, so no Key takeaways box";
   return sameLayout(cur, sug) ? "AI pick" : sug ? "your pick" : "";
 }
@@ -1577,6 +1731,7 @@ function renderLayoutPick() {
   if (!flow || !$("layoutPick")) return;
   $("layoutPick").innerHTML = layoutPickHTML(flow.layout, flow.suggestedLayout);
   $("bLayoutNote").textContent = layoutNote(flow.layout, flow.suggestedLayout, flow.draft.summary);
+  if ($("cardEditor")) $("cardEditor").innerHTML = cardEditorHTML(flow);
 }
 // A small drawing of each card: image, title, key points box, text, in the card's order.
 function layoutIcon(l) {
@@ -1586,6 +1741,7 @@ function layoutIcon(l) {
   add("title");
   if (l.KeyPoints === "start") add("kp");
   if (l.Image === "middle") add("img");
+  if (l.KeyPoints === "middle") add("kp");
   add("text");
   if (l.KeyPoints === "end") add("kp");
   let y = 4; const parts = [];
@@ -1607,9 +1763,25 @@ $("layoutPick").addEventListener("click", (e) => {
 // The draft's suggestion, unless the author has picked their own.
 function takeSuggestedLayout() {
   flow.suggestedLayout = (flow.bitePost && flow.bitePost.Layout) || null;
-  if (!flow.layoutPicked) flow.layout = { ...(flow.suggestedLayout || STANDARD_LAYOUT) };
+  const sug = flow.suggestedLayout || STANDARD_LAYOUT;
+  // Only the positions: the card's pieces the author has stay.
+  if (!flow.layoutPicked) flow.layout = { ...(flow.layout || {}), Image: sug.Image, KeyPoints: sug.KeyPoints };
   renderLayoutPick();
+  // A tag and a callout to start from, written by the model from the finished draft.
+  // Asked a moment later: this runs while the draft's stream is still closing, and a request sent in
+  // that instant was seen to hang on the local dev server.
+  if (!flow.layout.Tag && !(flow.layout.Callout && flow.layout.Callout.Text) && !flow.cardBusy) {
+    const my = flow;
+    my.cardBusy = "extras";
+    setTimeout(() => {
+      if (flow !== my) return;
+      my.cardBusy = null;
+      cardAI(my, "extras", () => my.draft, () => { if (flow === my) { renderLayoutPick(); renderPreview(); } }, () => flow === my);
+    }, 600);
+  }
 }
+if ($("cardEditor")) wireCardEditor($("cardEditor"), () => flow, () => (flow ? flow.draft : {}),
+  () => { renderLayoutPick(); renderPreview(); }, () => renderPreview());
 
 // Drafts are kept per format and per Advanced on/off: "highlights" and "highlights+adv".
 function slot(fmt = flow.format, adv = flow.advanced) { return fmt + (adv ? "+adv" : ""); }
@@ -2045,7 +2217,7 @@ $("bPublish").onclick = async () => {
       SourcePostId: (flow.bitePost && flow.bitePost.SourcePostId) || null,
       SourceType: (flow.bitePost && flow.bitePost.SourcePostId && flow.bitePost.SourceType) || null,
       ImageUrl: /^https?:\/\//i.test(cover) || cover.startsWith("/uploads/") ? cover : null,
-      Layout: flow.layout || null,
+      Layout: layoutForSave(flow.layout),
     });
     btn.textContent = "Publish Bite";
     if (stg.error) { btn.disabled = false; setBanner(esc(stg.error), "error"); return; }
@@ -2067,7 +2239,7 @@ $("bPublish").onclick = async () => {
     sourceArticle: old && old.sourceArticle ? old.sourceArticle : (!isFeedPost ? { title: p.title, body: p.body, bodyFormat: p.bodyFormat } : undefined),
     status: "published", authorName: p.authorName, authorRole: p.authorRole, sourceType: p.kind,
     headline, summary, hashtags, createdAt: Date.now(), likes: old ? old.likes : 0, saves: old ? old.saves : 0, views: old ? old.views : 0,
-    coverImage: biteCover, format: flow.format, advanced: !!flow.advanced, layout: flow.layout || null,
+    coverImage: biteCover, format: flow.format, advanced: !!flow.advanced, layout: layoutForSave(flow.layout),
     editedByAuthor: !gen || gen.headline !== headline || gen.summary !== summary
       || (gen.hashtags || []).join(" ") !== hashtags.join(" "), generated: gen,
     model: gen && gen.model, promptVersion: gen && gen.promptVersion, charCount: d.Summary.Length, dbBiteId,
@@ -2090,7 +2262,7 @@ $("bPublish").onclick = async () => {
     headline,
     summary,
     hashtags,
-    format: flow.format, advanced: !!flow.advanced, layout: flow.layout || null,
+    format: flow.format, advanced: !!flow.advanced, layout: layoutForSave(flow.layout),
     charCount: d.Summary.Length,
     headlineCharCount: d.Headline.Length,
     maxChars: LIMITS.max,
@@ -3052,9 +3224,16 @@ function cbUpdateCoverPreview() {
   else $("cbCoverPhotoImg").removeAttribute("src");
 }
 
+function cbBite() { return { headline: ($("cbTitle2").value || "").trim(), summary: ($("cbSummary2").value || "").trim() }; }
+function cbRedrawCard() { cbRenderLayoutPick(); if (!$("cbPreviewModal").hidden) cbOpenPreviewModal(); }
 function cbRenderLayoutPick() {
   if (!$("cbLayoutPick")) return;
   $("cbLayoutPick").innerHTML = layoutPickHTML(cbState.layout, cbState.suggestedLayout);
+  if ($("cbCardEditor")) $("cbCardEditor").innerHTML = cardEditorHTML(cbState);
+  if (cbState.autoExtras && cbBite().summary) {
+    cbState.autoExtras = false;
+    if (!cbState.layout.Tag && !(cbState.layout.Callout && cbState.layout.Callout.Text)) cardAI(cbState, "extras", cbBite, cbRedrawCard);
+  }
   $("cbLayoutNote").textContent = layoutNote(cbState.layout, cbState.suggestedLayout, $("cbSummary2").value,
                                              cbState.keyPoints.filter((k) => k.trim()).length);
 }
@@ -3148,6 +3327,7 @@ function cbResetStep2Fields() {
   cbState.layout = { ...STANDARD_LAYOUT };
   cbState.suggestedLayout = null;
   cbState.layoutPicked = false;
+  cbState.cardBusy = null; cbState.cardNote = ""; cbState.autoExtras = false;
   cbState.sourcePost = null;
   cbState.sourceArticle = null;
   cbState.lastPayload = null;
@@ -3277,7 +3457,9 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
   cbState.result = result;
   cbState.bitePost = resJson.Data.BitePost || null;
   cbState.suggestedLayout = (cbState.bitePost && cbState.bitePost.Layout) || null;
-  if (!cbState.layoutPicked) cbState.layout = { ...(cbState.suggestedLayout || STANDARD_LAYOUT) };
+  const cbSug = cbState.suggestedLayout || STANDARD_LAYOUT;
+  if (!cbState.layoutPicked) cbState.layout = { ...(cbState.layout || {}), Image: cbSug.Image, KeyPoints: cbSug.KeyPoints };
+  cbState.autoExtras = true;   // asked for once the draft is on screen (cbUpdateStep2UI)
   if (savedStyle) {
     cbState.color = savedStyle.color;
     cbState.font = savedStyle.font;
@@ -3432,15 +3614,18 @@ function cbOpenPreviewModal() {
   const useBlurBg = !!(cbState.photo && cbState.color === "blur");
   // The author's layout: own Key points (or else the summary's • lines) in a box at the start or end.
   const lay = cbState.layout || STANDARD_LAYOUT;
-  const boxed = lay.KeyPoints === "start" || lay.KeyPoints === "end";
+  const boxed = lay.KeyPoints !== "inline";
   const tagLine = cbSplitTagLine(summary);   // a last line of only #tags stays at the very end
   const split = splitSummary(tagLine.body);
   const points = keyPoints.length ? keyPoints : split.points;
   const inBox = boxed && points.length;
-  const bodyText = inBox ? (keyPoints.length ? tagLine.body : split.text)
+  const bodyText = lay.Style && lay.Style !== "standard" && cardBlockHTML(lay) ? split.text
+    : inBox ? (keyPoints.length ? tagLine.body : split.text)
     : keyPoints.length ? keyPoints.map((k) => "• " + k).join("\n") + "\n" + tagLine.body : tagLine.body;
   const tagsHtml = tagLine.tags.length ? `<div class="cbp-summary">${cbHighlightTags(tagLine.tags.join(" "))}</div>` : "";
-  const kpBox = inBox ? `<div class="cbp-keypoints ckp ckp-${lay.KeyPoints}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : "";
+  const cbBlock = cardBlockHTML(lay);
+  const blockAt = cbBlock ? (lay.KeyPoints === "end" || lay.KeyPoints === "middle" ? lay.KeyPoints : "start") : null;
+  const kpBox = cbBlock ? `<div class="ckp-block">${cbBlock}</div>` : inBox ? `<div class="cbp-keypoints ckp ckp-${lay.KeyPoints}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : "";
   const photo = cbState.photo ? `<div class="cimg-mid cbp-photo"><img src="${esc(cbState.photo)}" alt=""></div>` : "";
 
   const screen = $("cbPreviewScreen");
@@ -3456,7 +3641,7 @@ function cbOpenPreviewModal() {
     </div>
     <div class="cbp-body">
       ${lay.Image === "top" ? photo : ""}
-      <span class="cbp-mode-pill">${modeLabel}</span>
+      ${lay.Tag ? cardTagHTML(lay) : `<span class="cbp-mode-pill">${modeLabel}</span>`}
       <div class="cbp-quote" aria-hidden="true"><svg width="26" height="20" viewBox="0 0 26 20" fill="currentColor"><path d="M10.5 0H2C.9 0 0 .9 0 2v8c0 1.1.9 2 2 2h4.2L4 20h4.5l3-8.2V2c0-1.1-.4-2-1-2zm14.5 0h-8.5c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h4.2L18.5 20H23l3-8.2V2c0-1.1-.4-2-1-2z"/></svg></div>
       <h2 class="cbp-title">${esc(title)}</h2>
       ${tagline ? `<div class="cbp-tagline">${esc(tagline)}</div>` : ""}
@@ -3467,10 +3652,12 @@ function cbOpenPreviewModal() {
           <small>${esc(S.me.role || "BONC Member")} · just now${location ? ` · 📍 ${esc(location)}` : ""}</small>
         </div>
       </div>
-      ${lay.KeyPoints === "start" ? kpBox : ""}
+      ${(blockAt || lay.KeyPoints) === "start" ? kpBox : ""}
       ${lay.Image === "middle" ? photo : ""}
+      ${(blockAt || lay.KeyPoints) === "middle" ? kpBox : ""}
       <div class="cbp-summary">${cbHighlightTags(bodyText)}</div>
-      ${lay.KeyPoints === "end" ? kpBox : ""}
+      ${(blockAt || lay.KeyPoints) === "end" ? kpBox : ""}
+      ${cardCalloutHTML(lay)}
       ${tagsHtml}
       <div class="cbp-readtime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${rSec} sec read</div>
     </div>
@@ -3758,6 +3945,8 @@ function initCreateBiteTab() {
     if (!$("cbPreviewModal").hidden) cbOpenPreviewModal();
   });
   $("cbKeyPointsList").addEventListener("input", cbRenderLayoutPick);
+  wireCardEditor($("cbCardEditor"), () => cbState, cbBite, cbRedrawCard,
+    () => { if (!$("cbPreviewModal").hidden) cbOpenPreviewModal(); });
   $("cbOpenPreviewBtn").onclick = cbOpenPreviewModal;
   if ($("cbRegenBtn")) $("cbRegenBtn").onclick = cbRegenerateCurrent;
   $("cbPreviewModal").addEventListener("click", (e) => {
@@ -3838,7 +4027,7 @@ function initCreateBiteTab() {
       languageName: cbState.language.name,
       cardColor: cbState.color,
       font: cbState.font,
-      layout: cbState.layout ? { ...cbState.layout } : null,
+      layout: layoutForSave(cbState.layout),
       createdAt: Date.now(),
       likes: old ? old.likes : 0,
       saves: old ? old.saves : 0,
