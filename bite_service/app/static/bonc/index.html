@@ -356,6 +356,13 @@
             <div class="cb-trim-notice" id="cbTrimNotice" hidden></div>
           </div>
 
+          <!-- Layout: where the card shows the image and the key points (app/bite_layout.py) -->
+          <div class="cb-block">
+            <div class="cb-block-head"><b>Layout</b> <span class="muted" id="cbLayoutNote"></span></div>
+            <p class="cb-helper-note">Where your card shows the photo and the key points (yours above, or else the <b>•</b> lines of the summary). Nothing is rewritten. <b>AI pick</b> is suggested from your Bite.</p>
+            <div class="layout-pick" id="cbLayoutPick"></div>
+          </div>
+
           <!-- Location -->
           <div class="cb-block">
             <div class="cb-block-head"><b>Location</b> <span class="muted">optional</span></div>
@@ -979,6 +986,11 @@
             <input class="input" id="bHashtags" placeholder="#CompostablePackaging #Pune #Manufacturing" autocomplete="off" spellcheck="false">
             <div class="terms" id="bTerms" hidden></div>
             <p class="hint">Up to 5, separated by spaces. Hashtags are shown under the Bite and don't count towards the 750 characters.</p>
+          </div>
+          <div class="field">
+            <label>Layout <span class="counter inline" id="bLayoutNote"></span></label>
+            <div class="layout-pick" id="layoutPick"></div>
+            <p class="hint">Where the card shows the image and the key points (the <b>•</b> lines). Nothing is rewritten: the same Bite, in a different order. <b>AI pick</b> is suggested from your Bite.</p>
           </div>
           <ul class="checks" id="bWarnings"></ul>
           <div class="facts" id="bFacts" hidden></div>

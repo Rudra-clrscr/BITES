@@ -19,8 +19,10 @@ of the pieces; it doesn't change their content. The designs are in `design/bte p
 | | `end` | The box after the text |
 | | `inline` | No box: the bullet lines stay in the text where they are |
 
-**Key points** are the Summary's bullet lines (lines that start with `• `). **Text** is every
-other line. Split the Summary on line breaks:
+**Key points** are the Bite's own `KeyPoints` (up to 3, typed by the author) when it has any.
+Otherwise they are the Summary's bullet lines (lines that start with `• `), which then leave the
+text. **Text** is every other line. With `inline`, show own `KeyPoints` as the first bullets of
+the text. Split the Summary on line breaks:
 
 ```js
 const lines = bite.Summary.split("\n").map(l => l.trim()).filter(Boolean);
@@ -28,7 +30,13 @@ const points = lines.filter(l => l.startsWith("•")).map(l => l.replace(/^•\s
 const text   = lines.filter(l => !l.startsWith("•"));
 ```
 
+If the Summary's last line is only `#hashtags`, keep it at the very end of the card, below a
+box at the `end`.
+
 A Bite with no `ImageUrl` shows no image, whatever `Image` says.
+
+The `/bonc` demo page has a working picker and card, in both Bite editors, to copy from:
+`bite_service/app/static/bonc/bonc.js` (`cardHTML`, `layoutPickHTML`).
 
 `Layout: null` means no layout was saved (every Bite from before, or one posted without it).
 Show the **standard card**: image on top, key points after the text.
