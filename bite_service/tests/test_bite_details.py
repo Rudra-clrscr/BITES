@@ -70,7 +70,8 @@ def test_adds_the_source_slug_and_the_bite_slug_and_keeps_the_rest(details):
                                 "volatility-79c6de2b")
     # everything the backend sent is there, unchanged, with each slug beside its field
     sent = backend_bite()["Data"]
-    assert {k: v for k, v in data.items() if k not in ("SourceSlug", "BiteSlug")} == sent
+    assert {k: v for k, v in data.items() if k not in ("SourceSlug", "BiteSlug", "Layout")} == sent
+    assert data["Layout"] is None and list(data)[-1] == "Layout"   # no layout saved: the standard card
     keys = list(data)
     assert keys[keys.index("BiteId") + 1] == "BiteSlug"
     assert keys[keys.index("SourceType") + 1] == "SourceSlug"

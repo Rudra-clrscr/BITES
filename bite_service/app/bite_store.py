@@ -19,6 +19,10 @@ BiteGlanceMentions and gets the backend's TagMention bell row ("{Name} mentioned
 in the same transaction - only once the login may (db/bite_alerts_bell.sql); before that they are
 skipped and the save goes on. `Mentions` (handles) are not resolved: send the ids.
 
+Layout (since 29 Dec): where the card shows the image and the key points (app/bite_layout.py),
+one row in our own dbo.BiteLayouts (db/bite_layout.sql) in the same transaction - only once the
+login may; before that the Bite is saved without it and the answer's Layout is null.
+
 Deleting (BiteStore.delete) is the backend's soft delete: IsDeleted = 1 and DeletedAt, only by
 the author or an admin. Nothing else of a saved Bite is ever changed.
 """
@@ -32,6 +36,7 @@ import uuid
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
+from app import bite_layout
 from app.bite_slug import bite_slug
 from app.config import DbSettings
 from app.textlen import length
@@ -127,6 +132,7 @@ class BiteRow:
     source_type: str | None = None   # Article | Quick BONC | None: look in articles, then posts
     bite_id: str | None = None       # reserved by the create call (BitePost.BiteId); None: a new one
     mention_ids: list[str] = field(default_factory=list)   # MentionUserIds, lower case, no repeats
+    layout: dict | None = None       # {"Image": ..., "KeyPoints": ...} (app/bite_layout.py), or None
 
 
 def parse(body: dict) -> BiteRow:
@@ -192,6 +198,10 @@ def parse(body: dict) -> BiteRow:
             mention_ids.append(member)
     if len(mention_ids) > MENTIONS_MAX:
         raise SaveRefused(400, f"At most {MENTIONS_MAX} mentions.", "MentionUserIds")
+    try:
+        layout = bite_layout.parse(body.get("Layout"))
+    except ValueError as e:
+        raise SaveRefused(400, str(e), "Layout") from None
     source_id = _guid(body.get("SourcePostId"), "SourcePostId")
     source_type = None
     raw_type = _text(body, "SourceType")
@@ -205,7 +215,7 @@ def parse(body: dict) -> BiteRow:
                    key_points=points, image_url=image, background=_choice(body, "Background", BACKGROUNDS),
                    font=_choice(body, "Font", FONTS), location=location, hashtags=tags,
                    source_post_id=source_id, source_type=source_type, bite_id=bite_id,
-                   mention_ids=mention_ids)
+                   mention_ids=mention_ids, layout=layout)
 
 
 # One batch, one trip to the database: the checks, then the Bite and its hashtags in one
@@ -239,7 +249,7 @@ DECLARE @tags TABLE (Name nvarchar(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMAR
 {tags_insert}
 DECLARE @mentioned TABLE (UserId uniqueidentifier NOT NULL PRIMARY KEY);
 {mentions_insert}
-DECLARE @notified int = 0;
+DECLARE @notified int = 0, @laidOut bit = 0;
 DECLARE @created TABLE (CreatedAt datetime2);
 BEGIN TRANSACTION;
 INSERT INTO dbo.Bites (BiteId, AuthorId, Title, Summary, Tagline, TaglineStyle, TaglineX, TaglineY, KeyPoints,
@@ -263,8 +273,9 @@ BEGIN
     END
 END
 {mentions_write}
+{layout_write}
 {finish};
-SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug, @linked, @notified FROM @created;
+SELECT CreatedAt, @srcType, @srcAuthor, @srcSlug, @linked, @notified, @laidOut FROM @created;
 """
 # @mentions: each active member named in MentionUserIds (not the author) is recorded the way the
 # backend does (BiteGlanceMentions, PostType 'bite') and gets its TagMention bell row. Only once
@@ -290,6 +301,16 @@ BEGIN
                 FROM dbo.BoncUser WHERE UserRowId = @author) a
     CROSS JOIN (SELECT Title FROM dbo.Bites WHERE BiteId = @bite) b;
     SET @notified = @@ROWCOUNT;
+END
+"""
+# The card's layout, in our own table (db/bite_layout.sql). HAS_PERMS_BY_NAME is NULL while the
+# table is missing, so before the script this is skipped (the INSERT is never compiled against a
+# table that isn't there: deferred name resolution) and the Bite is saved without it.
+_LAYOUT_WRITE = """
+IF HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'INSERT') = 1
+BEGIN
+    INSERT INTO dbo.BiteLayouts (BiteId, ImagePosition, KeyPointsPosition) VALUES (@bite, %s, %s);
+    SET @laidOut = 1;
 END
 """
 # A tag already in dbo.Hashtags (the oldest row of that name, as there is no unique index) is
@@ -427,6 +448,22 @@ ORDER BY CreatedAt DESC;
 """
 SLUG_CACHE_SEC = 120
 
+# GET /v1/bites/layouts and the Layout of GET /v1/bites/{id}: the layouts of these Bites. Before
+# db/bite_layout.sql (no table, or no right to read it) the answer is no rows: every Bite is then
+# the standard card, as before.
+_LAYOUTS_SQL = """
+SET NOCOUNT ON;
+IF HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'SELECT') = 1
+    SELECT BiteId, ImagePosition, KeyPointsPosition FROM dbo.BiteLayouts WHERE BiteId IN ({ids});
+ELSE
+    SELECT TOP 0 CAST(NULL AS uniqueidentifier), CAST(NULL AS nvarchar(10)), CAST(NULL AS nvarchar(10));
+"""
+# A layout never changes once saved, so a found one is kept long; "none" is asked again sooner, as
+# a Bite saved by another copy of the service, or the table made later, would then show up.
+LAYOUT_CACHE_SEC = 600
+NO_LAYOUT_CACHE_SEC = 60
+LAYOUT_CACHE_MAX = 20000
+
 
 class BiteStore:
     """Writes Bites. Keeps ONE connection open between saves and sends each save as one batch:
@@ -441,6 +478,7 @@ class BiteStore:
         self._widths: dict[str, int] | None = None
         self._sources: dict[str, tuple[float, tuple[str, str | None]]] = {}
         self._by_start: dict[str, tuple[float, list[tuple[str, str]]]] = {}
+        self._layouts: dict[str, tuple[float, dict | None]] = {}
         self._conn = None
         self._used = 0.0
         self._lock = threading.Lock()
@@ -563,6 +601,30 @@ class BiteStore:
             self._by_start[key] = (now, found)
         return found
 
+    def layouts(self, bite_ids: list[str]) -> dict[str, dict | None]:
+        """{BiteId: {"Image": ..., "KeyPoints": ...} or None} for these ids (GUIDs, any case; the
+        answer's keys are lower case). None: no layout saved - the standard card. One query for
+        all the ids not kept from before."""
+        now = self._clock()
+        out: dict[str, dict | None] = {}
+        ask: list[str] = []
+        for bite_id in bite_ids:
+            key = str(bite_id).lower()
+            hit = self._layouts.get(key)
+            if hit and now - hit[0] < (LAYOUT_CACHE_SEC if hit[1] else NO_LAYOUT_CACHE_SEC):
+                out[key] = dict(hit[1]) if hit[1] else None
+            elif key not in ask:
+                ask.append(key)
+        if ask:
+            rows = self._run(_LAYOUTS_SQL.format(ids=", ".join(["%s"] * len(ask))), tuple(ask), all_rows=True) or []
+            found = {str(r[0]).lower(): {"Image": str(r[1]), "KeyPoints": str(r[2])} for r in rows}
+            if len(self._layouts) + len(ask) > LAYOUT_CACHE_MAX:
+                self._layouts.clear()
+            for key in ask:
+                self._layouts[key] = (now, found.get(key))
+                out[key] = dict(found[key]) if key in found else None
+        return out
+
     def delete(self, member_id: str, bite_id: str, *, admin: bool = False) -> None:
         """Delete a Bite the way the backend does: it is hidden (IsDeleted = 1, DeletedAt = now),
         not removed; its hashtag links and counts stay. Only its author may, or an admin. The
@@ -585,12 +647,17 @@ class BiteStore:
         sql = _SAVE_SQL.format(tags_insert=tags_insert, tags_write=_TAGS_WRITE if row.hashtags else "",
                                mentions_insert=mentions_insert,
                                mentions_write=_MENTIONS_WRITE if row.mention_ids else "",
+                               layout_write=_LAYOUT_WRITE if row.layout else "",
                                can_link=_CAN_LINK, can_flag=_CAN_FLAG, our_id=_OUR_ID, finish="ROLLBACK TRANSACTION" if dry_run else "COMMIT TRANSACTION")
         params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags, *row.mention_ids,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
-                  key_points, row.image_url, row.background, row.font, row.location)
-        created, source_type, source_author, source_slug, linked, notified = self._run(
+                  key_points, row.image_url, row.background, row.font, row.location,
+                  *((row.layout["Image"], row.layout["KeyPoints"]) if row.layout else ()))
+        created, source_type, source_author, source_slug, linked, notified, laid_out = self._run(
             sql, params, before=lambda cur: self._check_widths(cur, row, key_points))
+        layout = dict(row.layout) if row.layout and laid_out else None
+        if layout and not dry_run:
+            self._layouts[bite_id.lower()] = (self._clock(), dict(layout))
         log.info("bite %s %s for member %s (%d hashtags)", bite_id, "checked (dry run)" if dry_run else "saved",
                  author_id, len(row.hashtags))
         return {
@@ -603,7 +670,7 @@ class BiteStore:
             "BiteSlug": bite_slug(row.title, bite_id),
             "SourceType": source_type, "SourceSlug": source_slug, "SourceLinked": bool(linked),
             "SourceAuthorId": str(source_author).lower() if source_author else None,
-            "AuthorId": author_id, "MentionsNotified": int(notified or 0),
+            "AuthorId": author_id, "MentionsNotified": int(notified or 0), "Layout": layout,
             "CreatedAt": created.isoformat() + "Z" if hasattr(created, "isoformat") else str(created),
             "Views": 0, "Likes": 0, "CommentsCount": 0, "RepostsCount": 0,
             "IsLiked": False, "IsSaved": False, "IsReposted": False, "IsMine": True,
