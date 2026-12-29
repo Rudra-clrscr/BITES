@@ -57,7 +57,7 @@ def test_split_separates_the_key_points_from_the_text():
 @pytest.mark.parametrize("value, error", [
     ("top", "must be an object"),
     ({"Image": "left", "KeyPoints": "end"}, "Layout.Image must be one of: top, middle, hidden"),
-    ({"Image": "top"}, "Layout.KeyPoints must be one of: start, end, inline"),
+    ({"Image": "top"}, "Layout.KeyPoints must be one of: start, middle, end, inline"),
     ({"Image": "top", "KeyPoints": 1}, "Layout.KeyPoints"),
 ])
 def test_a_bad_layout_is_refused_with_what_is_allowed(value, error):

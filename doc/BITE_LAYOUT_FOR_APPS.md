@@ -22,7 +22,8 @@ The positions (`Image`, `KeyPoints`) are below. The card's pieces are in section
 | `Image` | `top` | The image above the title (today's card) |
 | | `middle` | The image between the title and the text |
 | | `hidden` | No image, even when the Bite has an `ImageUrl` |
-| `KeyPoints` | `start` | A "Key takeaways" box right under the title |
+| `KeyPoints` | `start` | A "Key takeaways" box right under the title: above the image when the image is in the `middle` |
+| | `middle` | The box right under the image, before the text. With the image on `top` or `hidden`, where `start` is |
 | | `end` | The box after the text |
 | | `inline` | No box: the bullet lines stay in the text where they are |
 
@@ -61,6 +62,17 @@ same object.
 | Text only | `hidden` | `inline` | title, text with its bullets |
 
 The other combinations are allowed too, for example `top` + `start`.
+
+**The app's key points choice** (with the image between the title and the text, `Image: "middle"`):
+
+| App label | `KeyPoints` | Order on the card |
+|---|---|---|
+| At the top | `start` | title, key takeaways, image, text |
+| In the middle | `middle` | title, image, key takeaways, text |
+| At the end | `end` | title, image, text, key takeaways |
+
+`middle` is saved once `db/bite_card.sql` has run on the database; before that it is saved as
+`start` and the save's `Layout` says `start`.
 
 ## 3. The calls
 
@@ -112,7 +124,7 @@ Base URLs: `https://boncaistageapi.boncnetwork.com/svm/bites` (staging) and
 | `Style: "steps"` + `Steps` | Numbered boxes "01", "02"... each with a bold `Title` and a smaller `Text`. 2 to 5 steps. | In the key points' place |
 
 With `Style` comparison or steps, the block takes the key points' place: at the start (`KeyPoints`
-`start` or `inline`) or at the end (`end`). The Summary's `• ` lines are then **not** shown,
+`start` or `inline`), under the image (`middle`) or at the end (`end`). The Summary's `• ` lines are then **not** shown,
 because the block says them; the other lines of the Summary are the text as usual. Any field can be
 null: show nothing for it.
 
@@ -157,6 +169,10 @@ comparison or steps, the block is required (`400` with `field: "Layout"` otherwi
 | Headline | Inter Bold 20 |
 | Body | Inter Regular 15 |
 | Meta and tags | Inter Medium 12 |
+
+**Background** names: the app's four themes `creative`, `classic`, `editorial` and `midnight`
+(its default), and the six older ones (`ocean`, `sunset`, `forest`, `royal`, `teal`, `night`) for
+Bites saved before them. The save returns the name as sent; draw each one in its own colours.
 
 The same card size and action bar for every layout. The author's Background and Font choices still
 style the cover's text card (a Bite with no photo), not the card itself. Our demo's styles are in

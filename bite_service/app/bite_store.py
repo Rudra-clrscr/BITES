@@ -56,7 +56,9 @@ HASHTAGS_MAX = 30
 MENTIONS_MAX = 20   # MentionUserIds per Bite
 HASHTAG_MAX = 100
 TAGLINE_STYLES = ("sunny", "light", "dark", "brand")
-BACKGROUNDS = ("ocean", "sunset", "forest", "royal", "teal", "night")
+# The app's four themes (Dec 2026; midnight is its default), then the six older names: old Bites
+# and older app builds still send them. Kept as sent: the web and app draw each name.
+BACKGROUNDS = ("creative", "classic", "editorial", "midnight", "ocean", "sunset", "forest", "royal", "teal", "night")
 FONTS = ("serif", "mono", "hand", "casual", "condensed")
 # What a SourceType may be called -> where the source is looked for: "Article" = dbo.Articles, then
 # dbo.NetworkArticles; "Quick BONC" = dbo.Posts, then dbo.GroupPosts. What is STORED comes from the
@@ -315,12 +317,15 @@ _LAYOUT_WRITE = """
 IF HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'INSERT') = 1
 BEGIN
     DECLARE @layCard int = CASE WHEN COL_LENGTH(N'dbo.BiteLayouts', N'Style') IS NOT NULL THEN 1 ELSE 0 END;
+    -- KeyPoints "middle" is allowed by the same script that adds the card's columns: before it, start.
+    DECLARE @layKp nvarchar(10) = %s;
+    IF @layCard = 0 AND @layKp = N'middle' SET @layKp = N'start';
     DECLARE @lay nvarchar(600) = N'INSERT INTO dbo.BiteLayouts (BiteId, ImagePosition, KeyPointsPosition'
         + CASE WHEN @layCard = 1
                THEN N', Style, Tag, CalloutLabel, CalloutText, Blocks) VALUES (@b, @i, @k, @st, @tg, @cl, @ct, @bl);'
                ELSE N') VALUES (@b, @i, @k);' END;
     EXEC sp_executesql @lay, N'@b uniqueidentifier, @i nvarchar(10), @k nvarchar(10), @st nvarchar(12), @tg nvarchar(40), @cl nvarchar(30), @ct nvarchar(200), @bl nvarchar(2000)',
-         @bite, %s, %s, %s, %s, %s, %s, %s;
+         @bite, %s, @layKp, %s, %s, %s, %s, %s;
     SET @laidOut = 1 + @layCard;
 END
 """
@@ -666,12 +671,14 @@ class BiteStore:
         params = (bite_id, author_id, row.source_post_id, row.source_type, *row.hashtags, *row.mention_ids,
                   row.title, row.summary, row.tagline, row.tagline_style, row.tagline_x, row.tagline_y,
                   key_points, row.image_url, row.background, row.font, row.location,
-                  *((row.layout["Image"], row.layout["KeyPoints"], *bite_layout.to_columns(row.layout))
+                  *((row.layout["KeyPoints"], row.layout["Image"], *bite_layout.to_columns(row.layout))
                     if row.layout else ()))
         created, source_type, source_author, source_slug, linked, notified, laid_out = self._run(
             sql, params, before=lambda cur: self._check_widths(cur, row, key_points))
         layout = (bite_layout.full(row.layout) if laid_out == 2
-                  else bite_layout.full({"Image": row.layout["Image"], "KeyPoints": row.layout["KeyPoints"]})
+                  else bite_layout.full({"Image": row.layout["Image"],
+                                         "KeyPoints": "start" if row.layout["KeyPoints"] == "middle"
+                                         else row.layout["KeyPoints"]})
                   if laid_out == 1 and row.layout else None)
         if layout and not dry_run:
             self._layouts[bite_id.lower()] = (self._clock(), dict(layout))

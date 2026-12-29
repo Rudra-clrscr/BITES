@@ -7,7 +7,10 @@ says where each piece goes:
     Image       top      above the title (the standard card)
                 middle   between the title and the text
                 hidden   not shown, even when the Bite has an ImageUrl
-    KeyPoints   start    a "Key takeaways" box right under the title (a TL;DR)
+    KeyPoints   start    a "Key takeaways" box right under the title (a TL;DR): with the image
+                         in the middle, the box is above the image (the app's "At the top")
+                middle   the box right under the image, before the text (the app's "In the
+                         middle"); with the image on top or hidden it is where start is
                 end      the box after the text (a takeaway summary)
                 inline   no box: the bullet lines stay in the text where they are
                          (the design's "Hidden"; nothing the author wrote is ever dropped)
@@ -38,8 +41,8 @@ the author:
     Tag         a chip above the title: "Market pulse"
     Callout     {"Label": "Key metric", "Text": "70-80% AI resolution"}: a box at the card's end
 
-With Style comparison or steps the block takes the key points' place (KeyPoints start or end;
-inline counts as start) and the Summary's bullet lines are not shown - the block says them.
+With Style comparison or steps the block takes the key points' place (KeyPoints start, middle
+or end; inline counts as start) and the Summary's bullet lines are not shown - the block says them.
 """
 from __future__ import annotations
 
@@ -50,7 +53,7 @@ from app.bite_card import (CALLOUT_LABEL_MAX, CALLOUT_MAX, ITEM_MAX, SIDE_ITEMS,
 from app.formats import BULLET
 
 IMAGE_POSITIONS = ("top", "middle", "hidden")
-KEY_POINTS_POSITIONS = ("start", "end", "inline")
+KEY_POINTS_POSITIONS = ("start", "middle", "end", "inline")
 PRESETS: dict[str, dict] = {
     "standard": {"Image": "top", "KeyPoints": "end"},
     "title_first": {"Image": "middle", "KeyPoints": "end"},

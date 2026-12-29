@@ -150,6 +150,27 @@ def test_before_the_card_script_only_the_positions_are_saved(saving):
     assert "db/bite_card.sql" in r.get_json()["Message"]
 
 
+def test_key_points_in_the_middle_are_saved_and_read_back(saving):
+    c, db, _ = saving
+    lay = {"Image": "middle", "KeyPoints": "Middle"}
+    r = c.post("/v1/bite/draft/save", json={**BODY, "Layout": lay}, headers={"X-Bonc-Token": jwt()})
+    data = r.get_json()["Data"]
+    assert r.status_code == 200 and db.layouts[data["BiteId"]][:2] == ("middle", "middle")
+    assert data["Layout"] == bite_layout.full({"Image": "middle", "KeyPoints": "middle"})
+    assert r.get_json()["Message"] == "Bite posted."
+
+
+def test_before_the_card_script_key_points_in_the_middle_are_saved_at_the_start(saving):
+    c, db, _ = saving
+    db.card_columns = False
+    r = c.post("/v1/bite/draft/save", json={**BODY, "Layout": {"Image": "middle", "KeyPoints": "middle"}},
+               headers={"X-Bonc-Token": jwt()})
+    data = r.get_json()["Data"]
+    assert r.status_code == 200 and db.layouts[data["BiteId"]] == ("middle", "start")
+    assert data["Layout"]["KeyPoints"] == "start"
+    assert 'Key points "middle" was saved as "start"' in r.get_json()["Message"]
+
+
 @pytest.mark.parametrize("change, error", [
     ({"Style": "poster"}, "Layout.Style must be one of"),
     ({"Comparison": None}, "Layout.Comparison is required"),

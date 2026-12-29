@@ -128,6 +128,10 @@ class FakeCursor:
         values = dict(zip(cols, params[4 + n_tags:]))
         layout = tuple(params[4 + n_tags + len(cols):])
         assert len(layout) in (0, 7) and ("INSERT INTO dbo.BiteLayouts" in sql) == bool(layout)
+        if layout:   # sent as @layKp first, then the INSERT's own: Image, then the card's five
+            assert "IF @layCard = 0 AND @layKp = N'middle' SET @layKp = N'start';" in sql
+            kp = "start" if layout[0] == "middle" and not db.card_columns else layout[0]
+            layout = (layout[1], kp, *layout[2:])
         if layout:
             assert "HAS_PERMS_BY_NAME(N'dbo.BiteLayouts', N'OBJECT', N'INSERT') = 1" in sql
             assert "COL_LENGTH(N'dbo.BiteLayouts', N'Style')" in sql and "sp_executesql @lay" in sql
@@ -294,7 +298,7 @@ def test_backend_rules_and_messages(saving):
     cases = [({"Title": ""}, "Title is required."),
              ({"Summary": "x " * 800}, "Summary can be at most 750 characters."),
              ({"KeyPoints": ["a", "b", "c", "d"]}, "A Bite can have at most 3 key points."),
-             ({"Background": "pink"}, "Background must be one of: ocean, sunset, forest, royal, teal, night."),
+             ({"Background": "pink"}, "Background must be one of: creative, classic, editorial, midnight, ocean, sunset, forest, royal, teal, night."),
              ({"TaglineX": 2}, "TaglineX must be between -1 and 1."),
              ({"ImageUrl": "data:image/png;base64,xx"}, "ImageUrl must be an uploaded photo path or an https link."),
              ({"SourceType": "Video"}, "SourceType must be Article or Quick BONC.")]
@@ -627,3 +631,11 @@ def test_a_key_clash_at_the_same_moment_is_the_same_refusal():
     with pytest.raises(Refused) as e:
         store._run("INSERT", ())
     assert e.value.status == 409 and e.value.code == "bite_already_saved"
+
+
+@pytest.mark.parametrize("theme", ["creative", "Classic", "EDITORIAL", "midnight", "teal"])
+def test_the_app_themes_are_saved_and_returned_as_sent(saving, theme):
+    c, db, _ = saving
+    r = c.post("/v1/bite/draft/save", json={**BODY, "Background": theme}, headers={"X-Bonc-Token": jwt()})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["Data"]["Background"] == theme.lower() and db.bites[-1]["Background"] == theme.lower()

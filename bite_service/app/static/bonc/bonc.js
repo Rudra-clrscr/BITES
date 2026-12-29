@@ -797,7 +797,8 @@ const BITE_LAYOUTS = [
   { id: "text_only", label: "Text only", hint: "No image", Image: "hidden", KeyPoints: "inline" },
 ];
 const LAYOUT_IMAGE = [["top", "Top"], ["middle", "Middle"], ["hidden", "Hidden"]];
-const LAYOUT_KEY_POINTS = [["start", "Start"], ["end", "End"], ["inline", "In the text"]];
+// "middle": the box right under the image (the app's "In the middle"); with no image there, where start is.
+const LAYOUT_KEY_POINTS = [["start", "At the top"], ["middle", "In the middle"], ["end", "At the end"], ["inline", "In the text"]];
 const STANDARD_LAYOUT = { Image: "top", KeyPoints: "end" };
 
 function splitSummary(summary) {
@@ -969,12 +970,12 @@ function cardHTML(d) {
   const sum = tl ? tl.body : d.summary;
   // Style comparison / steps: the block takes the key points' place and says them.
   const block = cardBlockHTML(lay, (t) => markNumbers(t, d.flagged));
-  const parts = !block && (kpPos === "start" || kpPos === "end")
+  const parts = !block && (kpPos === "start" || kpPos === "middle" || kpPos === "end")
     ? (own.length ? { text: sum, points: own } : splitSummary(sum)) : null;
   const boxed = parts && parts.points.length ? parts : null;
   const bodyText = block ? splitSummary(sum).text : boxed ? boxed.text
     : lay && own.length ? own.map((k) => "• " + k).join("\n") + "\n" + (sum || "") : sum;
-  const kpAt = block ? (kpPos === "end" ? "end" : "start") : kpPos;
+  const kpAt = block ? (kpPos === "end" || kpPos === "middle" ? kpPos : "start") : kpPos;
   const tagTail = tl && tl.tags.length && !(d.hashtags || []).length ? `<div class="cbody empty">${esc(tl.tags.join(" "))}</div>` : "";
   const body = bodyText ? summaryHTML(bodyText, d.flagged, d.streaming && !((boxed || block) && kpAt === "end"))
     : boxed || block ? "" : `<span class="ph">${d.streaming ? "…" : "The summary appears here, word by word."}</span>`;
@@ -1030,6 +1031,7 @@ function cardHTML(d) {
     ${!lay && Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
     ${kpAt === "start" ? kpBox : ""}
     ${midImage}
+    ${kpAt === "middle" ? kpBox : ""}
     <div class="cbody bsum${boxed && !bodyText ? " empty" : ""}">${body}</div>
     ${kpAt === "end" ? kpBox : ""}
     ${cardCalloutHTML(lay)}
@@ -1709,7 +1711,7 @@ function layoutPickHTML(cur, sug) {
     <div class="layout-row"><span>Key points</span>${seg("kp", LAYOUT_KEY_POINTS, cur.KeyPoints, sug && sug.KeyPoints)}</div>`;
 }
 function layoutNote(cur, sug, summary, ownPoints = 0) {
-  const boxed = cur && (cur.KeyPoints === "start" || cur.KeyPoints === "end");
+  const boxed = cur && cur.KeyPoints !== "inline";
   if (boxed && !ownPoints && !splitSummary(summary).points.length) return "no key points or • lines, so no Key takeaways box";
   return sameLayout(cur, sug) ? "AI pick" : sug ? "your pick" : "";
 }
@@ -1739,6 +1741,7 @@ function layoutIcon(l) {
   add("title");
   if (l.KeyPoints === "start") add("kp");
   if (l.Image === "middle") add("img");
+  if (l.KeyPoints === "middle") add("kp");
   add("text");
   if (l.KeyPoints === "end") add("kp");
   let y = 4; const parts = [];
@@ -3611,7 +3614,7 @@ function cbOpenPreviewModal() {
   const useBlurBg = !!(cbState.photo && cbState.color === "blur");
   // The author's layout: own Key points (or else the summary's • lines) in a box at the start or end.
   const lay = cbState.layout || STANDARD_LAYOUT;
-  const boxed = lay.KeyPoints === "start" || lay.KeyPoints === "end";
+  const boxed = lay.KeyPoints !== "inline";
   const tagLine = cbSplitTagLine(summary);   // a last line of only #tags stays at the very end
   const split = splitSummary(tagLine.body);
   const points = keyPoints.length ? keyPoints : split.points;
@@ -3621,7 +3624,7 @@ function cbOpenPreviewModal() {
     : keyPoints.length ? keyPoints.map((k) => "• " + k).join("\n") + "\n" + tagLine.body : tagLine.body;
   const tagsHtml = tagLine.tags.length ? `<div class="cbp-summary">${cbHighlightTags(tagLine.tags.join(" "))}</div>` : "";
   const cbBlock = cardBlockHTML(lay);
-  const blockAt = cbBlock ? (lay.KeyPoints === "end" ? "end" : "start") : null;
+  const blockAt = cbBlock ? (lay.KeyPoints === "end" || lay.KeyPoints === "middle" ? lay.KeyPoints : "start") : null;
   const kpBox = cbBlock ? `<div class="ckp-block">${cbBlock}</div>` : inBox ? `<div class="cbp-keypoints ckp ckp-${lay.KeyPoints}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : "";
   const photo = cbState.photo ? `<div class="cimg-mid cbp-photo"><img src="${esc(cbState.photo)}" alt=""></div>` : "";
 
@@ -3651,6 +3654,7 @@ function cbOpenPreviewModal() {
       </div>
       ${(blockAt || lay.KeyPoints) === "start" ? kpBox : ""}
       ${lay.Image === "middle" ? photo : ""}
+      ${(blockAt || lay.KeyPoints) === "middle" ? kpBox : ""}
       <div class="cbp-summary">${cbHighlightTags(bodyText)}</div>
       ${(blockAt || lay.KeyPoints) === "end" ? kpBox : ""}
       ${cardCalloutHTML(lay)}

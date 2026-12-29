@@ -339,6 +339,8 @@ def save_draft():
     elif bite_layout.has_content(row.layout) and not bite_layout.has_content(saved.get("Layout")):
         msg += (" The card's tag, callout, comparison and steps were not saved (only the positions): "
                 "run db/bite_card.sql once in SSMS.")
+    elif row.layout and row.layout["KeyPoints"] != (saved.get("Layout") or {}).get("KeyPoints"):
+        msg += ' Key points "middle" was saved as "start": run db/bite_card.sql once in SSMS.'
     return jsonify(_envelope(saved, msg)), 200
 
 

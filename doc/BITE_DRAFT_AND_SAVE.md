@@ -159,7 +159,7 @@ Content-Type: application/json
 | `TaglineStyle` | no | `sunny` \| `light` \| `dark` \| `brand`, kept only with a `Tagline` | `TaglineStyle must be one of: sunny, light, dark, brand.` |
 | `TaglineX`, `TaglineY` | no | -1 to 1 (0,0 = centre), 3 decimals, kept only with a `Tagline` | `TaglineX must be between -1 and 1.` |
 | `ImageUrl` | no | the `Path` from `POST /api/commonService/upload-files`, or an `https://` link | `ImageUrl must be an uploaded photo path or an https link.` |
-| `Background` | no | `ocean` \| `sunset` \| `forest` \| `royal` \| `teal` \| `night` (empty = app default) | `Background must be one of: …` |
+| `Background` | no | `creative` \| `classic` \| `editorial` \| `midnight`, or the older `ocean` \| `sunset` \| `forest` \| `royal` \| `teal` \| `night` (empty = app default). Returned as sent. | `Background must be one of: …` |
 | `Font` | no | `serif` \| `mono` \| `hand` \| `casual` \| `condensed` (empty = app default) | `Font must be one of: …` |
 | `Location` | no | at most 200 | `Location can be at most 200 characters.` |
 | `SourcePostId` | no | the source article's or post's id, as `BitePost` has it | `The original post or article was not found.` (404) |

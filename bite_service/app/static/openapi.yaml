@@ -496,7 +496,7 @@ paths:
                 TaglineY: {type: number, minimum: -1, maximum: 1}
                 KeyPoints: {type: array, maxItems: 3, items: {type: string, maxLength: 100}}
                 ImageUrl: {type: string, description: "An uploaded photo path (/uploads/...) or an https link."}
-                Background: {type: string, enum: [ocean, sunset, forest, royal, teal, night]}
+                Background: {type: string, enum: [creative, classic, editorial, midnight, ocean, sunset, forest, royal, teal, night], description: "The app's themes creative, classic, editorial, midnight (its default); the six older names still work. Returned as sent."}
                 Font: {type: string, enum: [serif, mono, hand, casual, condensed]}
                 Location: {type: string, maxLength: 200}
                 Hashtags: {type: array, maxItems: 30, items: {type: string, maxLength: 100}}
@@ -2037,7 +2037,7 @@ components:
         **The card's pieces** (all optional; null / `standard` when the Bite has none):
         - `Style`: `standard`, `comparison` (the key points shown as two sides: `Comparison`)
           or `steps` (numbered steps: `Steps`). The block takes the key points' place
-          (`KeyPoints` start or end; `inline` counts as start), and the Summary's bullet lines are
+          (`KeyPoints` start, middle or end; `inline` counts as start), and the Summary's bullet lines are
           not shown: the block says them.
         - `Tag`: a chip above the title, at most 30 characters ("Market pulse").
         - `Callout`: `{Label, Text}`, a box at the end of the card ("Key metric: 70-80% AI resolution").
@@ -2051,8 +2051,11 @@ components:
 
         - `Image`: `top` (above the title), `middle` (between the title and the text), `hidden`.
           With no `ImageUrl` there is no image wherever it says.
-        - `KeyPoints`: `start` (a "Key takeaways" box under the title), `end` (the box after the
-          text), `inline` (no box: the bullets stay in the text where they are).
+        - `KeyPoints`: `start` (a "Key takeaways" box under the title: above the image when the
+          image is in the middle), `middle` (the box right under the image, before the text; where
+          `start` is when the image is on top or hidden), `end` (the box after the text), `inline`
+          (no box: the bullets stay in the text where they are). The app's "At the top", "In the
+          middle" and "At the end" are `start`, `middle` and `end` with `Image` `middle`.
 
         The four cards of the design: standard `top`/`end`, title first `middle`/`end`, key points
         first `middle`/`start`, text only `hidden`/`inline`. In `BitePost` it is a suggestion from
@@ -2060,7 +2063,7 @@ components:
         layout saved, show the standard card.
       properties:
         Image: {type: string, enum: [top, middle, hidden]}
-        KeyPoints: {type: string, enum: [start, end, inline]}
+        KeyPoints: {type: string, enum: [start, middle, end, inline]}
         Style: {type: string, enum: [standard, comparison, steps], default: standard}
         Tag: {type: string, nullable: true, maxLength: 30}
         Callout:
