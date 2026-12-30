@@ -134,10 +134,12 @@ def test_a_layout_with_a_comparison_is_saved_and_read_back(saving):
     r = c.post("/v1/bite/draft/save", json={**BODY, "Layout": CARD_LAYOUT}, headers={"X-Bonc-Token": jwt()})
     assert r.status_code == 200, r.get_json()
     data = r.get_json()["Data"]
-    assert data["Layout"] == bite_layout.full(CARD_LAYOUT) and r.get_json()["Message"] == "Bite posted."
+    # Not picked: the block takes the key points' place (KeyPoints start).
+    assert data["Layout"] == bite_layout.full({**CARD_LAYOUT, "BlockPosition": "start"})
+    assert r.get_json()["Message"] == "Bite posted."
     image, kp, style, tag, label, text, blocks = db.layouts[data["BiteId"]]
     assert (style, tag, label, text) == ("comparison", "Market pulse", "Key shift", "Automation absorbs routine work")
-    assert json.loads(blocks) == {"Comparison": CARD_LAYOUT["Comparison"]}
+    assert json.loads(blocks) == {"Comparison": CARD_LAYOUT["Comparison"], "Position": "start"}
 
 
 def test_before_the_card_script_only_the_positions_are_saved(saving):
@@ -198,3 +200,19 @@ def test_the_card_pieces_are_read_back_for_a_feed():
     got = store(db).layouts([BITE_ID])[BITE_ID]
     assert got["Style"] == "steps" and got["Tag"] == "Playbook" and len(got["Steps"]) == 2
     assert got["Callout"] == {"Label": "Takeaway", "Text": "Reskill early"} and got["Comparison"] is None
+
+
+def test_the_block_has_its_own_place_kept_in_the_blocks_json():
+    lay = bite_layout.parse({**CARD_LAYOUT, "KeyPoints": "inline", "BlockPosition": "End"})
+    assert lay["BlockPosition"] == "end" and lay["KeyPoints"] == "inline"
+    blocks = bite_layout.to_columns(lay)[4]
+    assert json.loads(blocks)["Position"] == "end"
+    row = {"ImagePosition": "top", "KeyPointsPosition": "inline", "Style": "comparison", "Blocks": blocks}
+    assert bite_layout.from_row(row)["BlockPosition"] == "end"
+    # saved before it existed: the key points' place
+    old = {**row, "KeyPointsPosition": "end", "Blocks": json.dumps({"Comparison": CARD_LAYOUT["Comparison"]})}
+    assert bite_layout.from_row(old)["BlockPosition"] == "end"
+    with pytest.raises(ValueError, match="Layout.BlockPosition must be one of"):
+        bite_layout.parse({**CARD_LAYOUT, "BlockPosition": "left"})
+    # a standard card has no block, so no place for one
+    assert bite_layout.parse({"Image": "top", "KeyPoints": "end", "BlockPosition": "end"})["BlockPosition"] is None

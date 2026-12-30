@@ -846,11 +846,28 @@ function splitSummary(summary) {
 // callout box at the end, and with Style comparison / steps a block in the key points' place.
 const CALLOUT_LABELS = ["Key metric", "Highlight", "Takeaway", "Key shift", "Protocol"];
 function cardTagHTML(lay) { return lay && lay.Tag ? `<span class="ctag">⚡ ${esc(lay.Tag)}</span>` : ""; }
-// A Takeaway callout goes with the key points (the box or the comparison / steps block): right
-// under them, wherever the author puts them. Any other callout closes the card.
-function calloutWithPoints(lay, hasPoints) {
+// Where the card's pieces go (app/bite_layout.py). The comparison / steps block has its own place
+// (BlockPosition; not picked: the key points'). A Takeaway callout counts as a key point: it goes
+// where KeyPoints says, under the Key takeaways box, and with "In the text" it is the text's last
+// line, no box. Any other callout closes the card.
+function blockPlace(lay) {
+  const p = lay && lay.BlockPosition;
+  if (["start", "middle", "end"].includes(p)) return p;
+  return lay && (lay.KeyPoints === "end" || lay.KeyPoints === "middle") ? lay.KeyPoints : "start";
+}
+function isTakeaway(lay) {
   const c = lay && lay.Callout;
-  return !!(hasPoints && c && String(c.Text || "").trim() && String(c.Label || "").trim().toLowerCase() === "takeaway");
+  return !!(c && String(c.Text || "").trim() && String(c.Label || "").trim().toLowerCase() === "takeaway");
+}
+function cardSlots(lay, blockHtml, kpBoxHtml) {
+  const slots = { start: "", middle: "", end: "" };
+  if (blockHtml) slots[blockPlace(lay)] += blockHtml;
+  const kp = lay ? lay.KeyPoints : "inline";
+  const tk = isTakeaway(lay);
+  const unit = (kpBoxHtml || "") + (tk ? cardCalloutHTML(lay) : "");
+  if (kp !== "inline" && unit) slots[kp in slots ? kp : "start"] += unit;
+  return { slots, takeawayLine: tk && kp === "inline" ? String(lay.Callout.Text).trim() : "",
+           closing: tk ? "" : cardCalloutHTML(lay) };
 }
 function cardCalloutHTML(lay) {
   const c = lay && lay.Callout;
@@ -876,7 +893,8 @@ function layoutForSave(lay) {
   if (!lay) return null;
   const line = (v) => String(v || "").replace(/\s+/g, " ").trim();
   const out = { Image: lay.Image, KeyPoints: lay.KeyPoints, Style: lay.Style || "standard",
-                Tag: line(lay.Tag).slice(0, 30) || null, Callout: null, Comparison: null, Steps: null };
+                Tag: line(lay.Tag).slice(0, 30) || null, Callout: null, Comparison: null, Steps: null,
+                BlockPosition: lay.Style && lay.Style !== "standard" ? blockPlace(lay) : null };
   if (lay.Callout && line(lay.Callout.Text)) {
     out.Callout = { Label: line(lay.Callout.Label).slice(0, 24) || "Highlight", Text: line(lay.Callout.Text).slice(0, 120) };
   }
@@ -908,7 +926,11 @@ function cardEditorHTML(st) {
     busy === kind ? "⏳ Writing…" : text}</button>`;
   const seg = [["standard", "Standard"], ["comparison", "Comparison"], ["steps", "Steps"]].map(([v, t]) =>
     `<button type="button" role="radio" aria-checked="${v === style}" class="${v === style ? "on" : ""}" data-card-style="${v}">${t}</button>`).join("");
+  const at = blockPlace(lay);
+  const pos = [["start", "At the top"], ["end", "At the end"]].map(([v, t]) =>
+    `<button type="button" role="radio" aria-checked="${v === at}" class="${v === at ? "on" : ""}" data-card-pos="${v}">${t}</button>`).join("");
   return `<div class="layout-row"><span>Card</span><div class="seg" role="radiogroup" aria-label="Card style">${seg}</div></div>
+    ${style !== "standard" ? `<div class="layout-row"><span>Card position</span><div class="seg" role="radiogroup" aria-label="Card position">${pos}</div></div>` : ""}
     ${style === "comparison" ? `<div class="card-ed-cmp">
       ${["Left", "Right"].map((k) => `<div class="card-ed-side ${k === "Left" ? "l" : "r"}">
         <input class="input sm" data-card-field="${k}Label" maxlength="24" placeholder="${k === "Left" ? "Before / Legacy ops" : "After / AI-driven"}" value="${esc(cmp[k] && cmp[k].Label || "")}">
@@ -981,7 +1003,11 @@ function wireCardEditor(el, getSt, bite, redraw, drawPreview) {
     const st = getSt(); if (!st) return;
     const sty = e.target.closest("[data-card-style]");
     const ai = e.target.closest("[data-card-ai]");
-    if (sty) {
+    const pos = e.target.closest("[data-card-pos]");
+    if (pos) {
+      st.layout = { ...(st.layout || STANDARD_LAYOUT), BlockPosition: pos.dataset.cardPos };
+      redraw();
+    } else if (sty) {
       const v = sty.dataset.cardStyle;
       st.layout = { ...(st.layout || STANDARD_LAYOUT), Style: v };
       redraw();
@@ -1014,17 +1040,16 @@ function cardHTML(d) {
   const parts = !block && (kpPos === "start" || kpPos === "middle" || kpPos === "end")
     ? (own.length ? { text: sum, points: own } : splitSummary(sum)) : null;
   const boxed = parts && parts.points.length ? parts : null;
-  const bodyText = block ? splitSummary(sum).text : boxed ? boxed.text
-    : lay && own.length ? own.map((k) => "• " + k).join("\n") + "\n" + (sum || "") : sum;
-  const kpAt = block ? (kpPos === "end" || kpPos === "middle" ? kpPos : "start") : kpPos;
-  const tagTail = tl && tl.tags.length && !(d.hashtags || []).length ? `<div class="cbody empty">${esc(tl.tags.join(" "))}</div>` : "";
-  const body = bodyText ? summaryHTML(bodyText, d.flagged, d.streaming && !((boxed || block) && kpAt === "end"))
-    : boxed || block ? "" : `<span class="ph">${d.streaming ? "…" : "The summary appears here, word by word."}</span>`;
-  const kpBox = block ? `<div class="ckp-block ckp-${kpAt}">${block}</div>`
-    : boxed ? `<div class="cbp-keypoints ckp ckp-${kpPos}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${
+  const kpBox = boxed ? `<div class="cbp-keypoints ckp ckp-${kpPos}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${
     boxed.points.map((k) => `<li>${markNumbers(k, d.flagged)}</li>`).join("")}</ul></div>` : "";
-  const tkWith = calloutWithPoints(lay, !!kpBox);
-  const kpUnit = kpBox + (tkWith ? cardCalloutHTML(lay) : "");
+  const place = cardSlots(lay, block ? `<div class="ckp-block ckp-${blockPlace(lay)}">${block}</div>` : "", kpBox);
+  const slots = place.slots;
+  let bodyText = block ? splitSummary(sum).text : boxed ? boxed.text
+    : lay && own.length ? own.map((k) => "• " + k).join("\n") + "\n" + (sum || "") : sum;
+  if (place.takeawayLine && !d.streaming) bodyText = [bodyText, place.takeawayLine].filter((x) => String(x || "").trim()).join("\n");
+  const tagTail = tl && tl.tags.length && !(d.hashtags || []).length ? `<div class="cbody empty">${esc(tl.tags.join(" "))}</div>` : "";
+  const body = bodyText ? summaryHTML(bodyText, d.flagged, d.streaming && !slots.end)
+    : boxed || block ? "" : `<span class="ph">${d.streaming ? "…" : "The summary appears here, word by word."}</span>`;
   const bars = d.total ? `<div class="bars ${d.isPaused ? "paused" : ""}">${Array.from({ length: d.total }, (_, i) =>
     `<i class="${i < d.index ? "done" : i === d.index ? "now" : ""}" ${i === d.index ? `style="--dur:${d.readTime}s"` : ""}></i>`).join("")}</div>` : "";
   
@@ -1072,12 +1097,12 @@ function cardHTML(d) {
       <div><div class="n">${esc(d.authorName)}</div><div class="r">${esc(d.authorRole ? d.authorRole + " · " : "")}${esc(ago(d.createdAt || Date.now()))}${d.location ? ` · 📍 ${esc(d.location)}` : ""}${d.languageName ? ` · 🌐 ${esc(d.languageName)}` : ""}</div></div>
     </div>
     ${!lay && Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-    ${kpAt === "start" ? kpUnit : ""}
+    ${slots.start}
     ${midImage}
-    ${kpAt === "middle" ? kpUnit : ""}
+    ${slots.middle}
     <div class="cbody bsum${(boxed || block) && !bodyText ? " empty" : ""}">${body}</div>
-    ${kpAt === "end" ? kpUnit : ""}
-    ${tkWith ? "" : cardCalloutHTML(lay)}
+    ${slots.end}
+    ${place.closing}
     ${tagTail}
     ${hashtagsHTML(d.hashtags)}
     ${d.isStory && d.summary ? (d.translatedFrom
@@ -3686,15 +3711,15 @@ function cbOpenPreviewModal() {
   const split = splitSummary(tagLine.body);
   const points = keyPoints.length ? keyPoints : split.points;
   const inBox = boxed && points.length;
-  const bodyText = lay.Style && lay.Style !== "standard" && cardBlockHTML(lay) ? split.text
+  const hasBlock = !!(lay.Style && lay.Style !== "standard" && cardBlockHTML(lay));
+  let bodyText = hasBlock ? split.text
     : inBox ? (keyPoints.length ? tagLine.body : split.text)
     : keyPoints.length ? keyPoints.map((k) => "• " + k).join("\n") + "\n" + tagLine.body : tagLine.body;
   const tagsHtml = tagLine.tags.length ? `<div class="cbp-summary">${cbHighlightTags(tagLine.tags.join(" "))}</div>` : "";
   const cbBlock = cardBlockHTML(lay);
-  const blockAt = cbBlock ? (lay.KeyPoints === "end" || lay.KeyPoints === "middle" ? lay.KeyPoints : "start") : null;
-  const kpBox = cbBlock ? `<div class="ckp-block">${cbBlock}</div>` : inBox ? `<div class="cbp-keypoints ckp ckp-${lay.KeyPoints}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : "";
-  const tkWith = calloutWithPoints(lay, !!kpBox);
-  const kpUnit = kpBox + (tkWith ? cardCalloutHTML(lay) : "");
+  const kpBox = !hasBlock && inBox ? `<div class="cbp-keypoints ckp ckp-${lay.KeyPoints}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : "";
+  const place = cardSlots(lay, cbBlock ? `<div class="ckp-block">${cbBlock}</div>` : "", kpBox);
+  if (place.takeawayLine) bodyText = [bodyText, place.takeawayLine].filter((x) => String(x || "").trim()).join("\n");
   const photo = cbState.photo ? `<div class="cimg-mid cbp-photo"><img src="${esc(cbState.photo)}" alt=""></div>` : "";
 
   const screen = $("cbPreviewScreen");
@@ -3721,12 +3746,12 @@ function cbOpenPreviewModal() {
           <small>${esc(S.me.role || "BONC Member")} · just now${location ? ` · 📍 ${esc(location)}` : ""}</small>
         </div>
       </div>
-      ${(blockAt || lay.KeyPoints) === "start" ? kpUnit : ""}
+      ${place.slots.start}
       ${lay.Image === "middle" ? photo : ""}
-      ${(blockAt || lay.KeyPoints) === "middle" ? kpUnit : ""}
+      ${place.slots.middle}
       <div class="cbp-summary">${cbHighlightTags(bodyText)}</div>
-      ${(blockAt || lay.KeyPoints) === "end" ? kpUnit : ""}
-      ${tkWith ? "" : cardCalloutHTML(lay)}
+      ${place.slots.end}
+      ${place.closing}
       ${tagsHtml}
       <div class="cbp-readtime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${rSec} sec read</div>
     </div>

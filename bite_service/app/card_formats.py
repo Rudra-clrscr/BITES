@@ -11,9 +11,9 @@ takeaway). One job, two model calls, in this order:
   2. the block, written from that Bite by app/bite_card.py, as POST /v1/bite/card does.
 
 On the card they come in the order picked: the brief, then the block, then the takeaway. So the
-answer's Layout has Style and the block, KeyPoints "end" (the block after the text, and the
-text is the brief), and the takeaway as the "Takeaway" callout, drawn right under the block and
-moving with it (a Takeaway callout goes with the key points; any other closes the card). The
+answer's Layout has Style and the block at BlockPosition "end" (after the text, which is the
+brief), and the takeaway as the "Takeaway" callout, a key point at KeyPoints "end": after the
+block. The author can then move each (app/bite_layout.py). The
 takeaway leaves the Summary, as the callout says it; the intro and the points stay, so a reader
 that knows no Layout still has the whole Bite. The author can move the block afterwards like
 any key points, and edit every piece.
@@ -92,7 +92,7 @@ def write_card_format(s: Summarizer, article: Article, on_event=None,
     if article.add_takeaway:
         text = callout_text(takeaway) if takeaway else ((card.Callout or {}).get("Text") or "")
         callout = {"Label": "Takeaway", "Text": text} if text else None
-    layout = full({"Image": image, "KeyPoints": "end", "Style": article.format, "Callout": callout,
+    layout = full({"Image": image, "KeyPoints": "end", "BlockPosition": "end", "Style": article.format, "Callout": callout,
                    "Comparison": card.Comparison, "Steps": card.Steps})
     rt = s.settings.read_time
     timing = dict(bite.Timing)
