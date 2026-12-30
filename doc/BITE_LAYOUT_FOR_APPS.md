@@ -119,14 +119,16 @@ Base URLs: `https://boncaistageapi.boncnetwork.com/svm/bites` (staging) and
 | Field | What the card shows | Where |
 |---|---|---|
 | `Tag` | A cyan chip, upper case: "⚡ MARKET PULSE". At most 30 characters. | Right above the title |
-| `Callout` | A box: the `Label` in cyan upper case with a colon ("KEY METRIC:"), then the `Text`. Labels: Key metric, Highlight, Takeaway, Key shift, Protocol, or the author's own. | At the end of the card, after the text and any box at the end |
-| `Style: "comparison"` + `Comparison` | Two columns: `Left` (the old way, amber border) and `Right` (the new way, cyan border). Each has an upper-case `Label` and 1 to 4 `Items` as bullets. | In the key points' place |
-| `Style: "steps"` + `Steps` | Numbered boxes "01", "02"... each with a bold `Title` and a smaller `Text`. 2 to 5 steps. | In the key points' place |
+| `Callout` | A box: the `Label` in cyan upper case with a colon ("KEY METRIC:"), then the `Text`. Labels: Key metric, Highlight, Takeaway, Key shift, Protocol, or the author's own. | At the end of the card, after the text and any box at the end. A **Takeaway** callout is a key point instead: it goes where `KeyPoints` says (under the Key takeaways box, or alone there when a block says the points), and with `KeyPoints: "inline"` it is the last line of the text, with no box |
+| `Style: "comparison"` + `Comparison` | Two columns: `Left` (the old way, amber border) and `Right` (the new way, cyan border). Each has an upper-case `Label` and 1 to 4 `Items` as bullets. | Where `BlockPosition` says |
+| `Style: "steps"` + `Steps` | Numbered boxes "01", "02"... each with a bold `Title` and a smaller `Text`. 2 to 5 steps. | Where `BlockPosition` says |
 
-With `Style` comparison or steps, the block takes the key points' place: at the start (`KeyPoints`
-`start` or `inline`), under the image (`middle`) or at the end (`end`). The Summary's `• ` lines are then **not** shown,
-because the block says them; the other lines of the Summary are the text as usual. Any field can be
-null: show nothing for it.
+With `Style` comparison or steps, the block has its own place, **`BlockPosition`**: `start` (under
+the title), `middle` (under the image) or `end` (after the text). If it isn't sent, it takes the key
+points' place (`end` with `KeyPoints: "end"`, otherwise `start`); answers always carry it. When the
+block and the key points are in the same place, draw the block first. The Summary's `• ` lines are
+then **not** shown, because the block says them; the other lines of the Summary are the text as
+usual. Any field can be null: show nothing for it.
 
 **Writing them with AI** (from the finished Bite, never the article; a few seconds each):
 
@@ -152,6 +154,30 @@ author first picks that card. Copy the answer into the author's `Layout`; they c
 24 and text 120, side label 24, item 60, step title 50 and text 100 characters. If `Style` is
 comparison or steps, the block is required (`400` with `field: "Layout"` otherwise). Before
 `db/bite_card.sql` has run on a database, only the positions are saved and the save's `Message` says so.
+
+**Comparison and Steps as formats (picked before the AI writes, since 30 Dec 2026).** The format
+picker can offer Comparison and Steps beside Brief, Highlights and the rest, with two ticks:
+**Add brief** and **Add takeaway**. Send them with the draft:
+
+```
+POST /v1/bite/draft
+{ "Body": "...", "Format": "comparison", "AddBrief": true, "AddTakeaway": true, "Wait": true }
+```
+
+- **One job, two model calls:** the AI writes the Bite, then its comparison or steps from it (a
+  few seconds more). The stream sends a `card` event between the two.
+- **The card is in the order picked:** the brief, then the block, then the takeaway.
+  `BitePost.Layout` comes back ready, with `Style`, the block, `KeyPoints: "end"` (so the block
+  comes after the brief), `BlockPosition: "end"`, and the takeaway as the `Takeaway` callout, which
+  follows `KeyPoints` like a key point. So the card reads brief, block, takeaway; the author can then
+  move the block (`BlockPosition`) and the takeaway (`KeyPoints`, or into the text with `inline`).
+- **The `Summary`** keeps the intro and the bullet points, but not the takeaway (the callout says
+  it). A reader that ignores `Layout` still gets the whole Bite.
+- **Ticks:** with no ticks, the card is the block alone. They are ignored for the other formats.
+- **The author can change it afterwards:** move the block like any key points, and edit every
+  piece, before posting.
+- **If the block can't be written,** the Bite still comes back as a standard card, with a
+  `card_not_written` warning.
 
 ## 6. The theme (one card for every Bite)
 

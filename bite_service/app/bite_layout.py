@@ -41,8 +41,14 @@ the author:
     Tag         a chip above the title: "Market pulse"
     Callout     {"Label": "Key metric", "Text": "70-80% AI resolution"}: a box at the card's end
 
-With Style comparison or steps the block takes the key points' place (KeyPoints start, middle
-or end; inline counts as start) and the Summary's bullet lines are not shown - the block says them.
+With Style comparison or steps the Summary's bullet lines are not shown - the block says them -
+and the block has its own place, BlockPosition (start | middle | end, as KeyPoints; 30 Dec 2026).
+Not sent, it takes the key points' place as before: end with KeyPoints end, else start. Kept in
+the Blocks JSON ({"Comparison": ..., "Position": "end"}), so no column for it.
+
+A "Takeaway" callout counts as a key point: it goes where KeyPoints says, right under the key
+points box (or alone in that place when the block says the points), and with KeyPoints inline it
+is the last line of the text, with no box. Any other callout closes the card.
 """
 from __future__ import annotations
 
@@ -62,7 +68,14 @@ PRESETS: dict[str, dict] = {
 }
 STANDARD = PRESETS["standard"]
 STYLES = ("standard", "comparison", "steps")
-EMPTY_CONTENT = {"Style": "standard", "Tag": None, "Callout": None, "Comparison": None, "Steps": None}
+EMPTY_CONTENT = {"Style": "standard", "Tag": None, "Callout": None, "Comparison": None, "Steps": None,
+                 "BlockPosition": None}
+BLOCK_POSITIONS = ("start", "middle", "end")
+
+
+def default_block_position(key_points: str | None) -> str:
+    """Where a block goes when its place was not picked: the key points' (inline is start)."""
+    return "end" if key_points == "end" else "middle" if key_points == "middle" else "start"
 # Key points open the card when at least this share of them carry a figure ("70-80%", "₹10 Cr",
 # "2027"): the numbers are the news, as on the design's "Key points at the start" card.
 FIGURES_SHARE = 0.5
@@ -185,6 +198,14 @@ def parse(value) -> dict | None:
                 out["Steps"].append({"Title": title or text, "Text": text if title else ""})
         if not STEPS[0] <= len(out["Steps"]) <= STEPS[1]:
             raise ValueError(f"Layout.Steps must have {STEPS[0]} to {STEPS[1]} steps.")
+    out["BlockPosition"] = None
+    if out["Style"] != "standard":
+        place = value.get("BlockPosition")
+        if place is None or place == "":
+            place = default_block_position(out["KeyPoints"])
+        if not isinstance(place, str) or place.strip().lower() not in BLOCK_POSITIONS:
+            raise ValueError(f"Layout.BlockPosition must be one of: {', '.join(BLOCK_POSITIONS)}.")
+        out["BlockPosition"] = place.strip().lower()
     return out
 
 
@@ -193,6 +214,8 @@ def to_columns(layout: dict) -> tuple:
     callout = layout.get("Callout") or {}
     block = ({"Comparison": layout["Comparison"]} if layout.get("Comparison")
              else {"Steps": layout["Steps"]} if layout.get("Steps") else None)
+    if block:
+        block["Position"] = layout.get("BlockPosition") or default_block_position(layout.get("KeyPoints"))
     return (layout.get("Style") or "standard", layout.get("Tag"), callout.get("Label"), callout.get("Text"),
             json.dumps(block, ensure_ascii=False) if block else None)
 
@@ -214,4 +237,7 @@ def from_row(row: dict) -> dict:
         out["Steps"] = block["Steps"]
     else:
         out["Style"] = "standard" if out["Style"] in ("comparison", "steps") else out["Style"]
+    if out["Style"] != "standard":
+        place = block.get("Position")
+        out["BlockPosition"] = place if place in BLOCK_POSITIONS else default_block_position(out["KeyPoints"])
     return out

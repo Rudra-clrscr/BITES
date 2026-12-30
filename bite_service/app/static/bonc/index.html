@@ -7,7 +7,7 @@
 <!-- The Bite card's font (design tokens, 29 Dec 2026): Inter; the system font when offline. -->
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="/bonc/bonc.css?v=2.7">
+<link rel="stylesheet" href="/bonc/bonc.css?v=3.2">
 </head>
 <body>
 <!-- Front-end for BONC Bite in the BONC Network web look.
@@ -24,7 +24,7 @@
     <button class="ai-pill" type="button">✨ AI</button>
   </div>
   <div class="topbar-actions">
-    <button class="create-bite-top-btn" id="topCreateBiteBtn" title="Paste article content and create a BONC Bite directly">
+    <button class="create-bite-top-btn" id="topCreateBiteBtn" title="Create a Bite, as on the web (the Create BONC Bite tab is the app's)">
       <span>⚡ Create Bite</span>
     </button>
     <button class="admin-top-btn" id="topAdminBtn" title="Switch to Admin Portal">
@@ -166,6 +166,7 @@
             <div class="field">
               <div class="format-pick-label">Bite Format</div>
               <div class="format-pick" id="cbFormatPick" role="radiogroup" aria-label="AI Bite format"></div>
+              <div class="format-ticks" id="cbFormatTicks"></div>
             </div>
             <div class="field">
               <label for="cbBiteLanguage">Bite Language</label>
@@ -949,6 +950,91 @@
 </div>
 
 <!-- ===================== Bite preview / editor modal ===================== -->
+<!-- ===================== Create a Bite: the WEB's window (30 Dec 2026) =====================
+     The web's Create Bite (the app's is the Create BONC Bite tab): a live preview on the left;
+     Pick from BONC (Articles / Quick BONC) or Write your own (with AI, or yourself). Next goes on
+     in the Publish as BONC Bite editor. -->
+<div class="backdrop" id="webBiteModal" hidden>
+  <div class="modal modal-wide wb-modal" role="dialog" aria-modal="true" aria-labelledby="wbTitleHead">
+    <div class="modal-head">
+      <h2 id="wbTitleHead">Create a Bite <small class="wb-badge">web</small></h2>
+      <button class="icon-btn" id="wbClose" aria-label="Close">—</button>
+    </div>
+    <div class="modal-body wb-body">
+      <aside class="cbw-preview" aria-label="Preview">
+        <div class="cbw-prev-head">⚡ Preview</div>
+        <div class="cbw-prev-quote" aria-hidden="true">❝</div>
+        <div class="cbw-prev-author"><span class="cbw-prev-av" id="wbPrevAv">R</span>
+          <div><b id="wbPrevName">You</b><small>Just now</small></div></div>
+        <img class="cbw-prev-img" id="wbPrevImg" src="" alt="" hidden>
+        <div class="cbw-prev-title" id="wbPrevTitle"></div>
+        <div class="cbw-prev-text" id="wbPrevText">Your title and description show up here as you type.</div>
+        <div class="cbw-prev-fmt" id="wbPrevFmt"></div>
+      </aside>
+
+      <div class="cbw-main">
+        <div class="cbw-tabs" id="wbTabs" role="tablist">
+          <button type="button" role="tab" class="cbw-tab on" data-wb-tab="pick" aria-selected="true">Pick from BONC</button>
+          <button type="button" role="tab" class="cbw-tab" data-wb-tab="own" aria-selected="false">Write your own</button>
+        </div>
+
+        <div id="wbPick" class="cbw-panel">
+          <div class="cbw-subtabs" id="wbFilters">
+            <button type="button" class="cb-pill active" data-wb-filter="article">Articles</button>
+            <button type="button" class="cb-pill" data-wb-filter="post">Quick BONC</button>
+          </div>
+          <div class="cb-search-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" id="wbSearch" placeholder="Search your articles">
+          </div>
+          <div class="wb-list" id="wbList"></div>
+        </div>
+
+        <div id="wbOwn" class="cbw-panel" hidden>
+          <div class="cbw-who" id="wbWho" role="radiogroup" aria-label="Who writes the Bite">
+            <button type="button" class="cbw-who-opt on" data-wb-who="ai" role="radio" aria-checked="true">
+              <b>⚡ Write with AI</b><small>Write it out, AI shapes it into a Bite</small></button>
+            <button type="button" class="cbw-who-opt" data-wb-who="self" role="radio" aria-checked="false">
+              <b>✍️ Write it myself</b><small>Your words as they are, no AI</small></button>
+          </div>
+          <div class="cbw-card">
+            <div class="cbw-field">
+              <label for="wbTitle">Title <span class="cbw-count" id="wbTitleCount">0/150</span></label>
+              <input class="input" id="wbTitle" maxlength="150" placeholder="Give your Bite a headline">
+            </div>
+            <div class="cbw-field">
+              <label for="wbBody">Description <span class="cbw-count" id="wbBodyCount">0/10000</span></label>
+              <textarea class="input cb-body-area" id="wbBody" rows="8" maxlength="10000" placeholder="What's the story? Write it out and we'll shape it into a Bite."></textarea>
+            </div>
+            <div class="cbw-field">
+              <label>Cover photo <span class="cbw-count">Optional</span></label>
+              <button type="button" class="cbw-photo" id="wbPhotoBtn">＋ Add a cover photo</button>
+              <div class="cbw-photo-on" id="wbPhotoOn" hidden><img id="wbPhotoImg" src="" alt="">
+                <button type="button" class="btn btn-outline xs" id="wbPhotoRemove">Remove</button></div>
+              <input type="file" id="wbPhotoFile" accept="image/*" hidden>
+            </div>
+          </div>
+        </div>
+
+        <div class="cbw-card cbw-ai" id="wbAi">
+          <label class="adv-toggle cbw-adv" for="wbAdvanced">
+            <input type="checkbox" id="wbAdvanced" role="switch">
+            <span class="sw" aria-hidden="true"></span>
+            <span class="txt"><b>✨ Advanced Bite</b><small>More facts &amp; advanced figures from your articles</small></span>
+          </label>
+          <div class="format-pick-label">Choose your format</div>
+          <div class="format-pick cbw-formats" id="wbFormats" role="radiogroup" aria-label="Bite format"></div>
+          <div class="format-ticks" id="wbTicks"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="foot-note">Nothing is published until you press BONC it.</span>
+      <button class="btn btn-primary" id="wbNext" disabled>Next</button>
+    </div>
+  </div>
+</div>
+
 <div class="backdrop" id="biteModal" hidden>
   <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="biteModalTitle">
     <div class="modal-head">
@@ -962,6 +1048,7 @@
       <div class="bite-edit-col">
         <div class="format-pick-label">Format</div>
         <div class="format-pick" id="formatPick" role="radiogroup" aria-label="Bite format"></div>
+        <div class="format-ticks" id="formatTicks"></div>
         <label class="adv-toggle" for="bAdvanced">
           <input type="checkbox" id="bAdvanced" role="switch">
           <span class="sw" aria-hidden="true"></span>
@@ -1087,6 +1174,6 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="/demo/bite-length.js"></script>
-<script src="/bonc/bonc.js?v=2.7"></script>
+<script src="/bonc/bonc.js?v=3.4"></script>
 </body>
 </html>

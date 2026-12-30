@@ -71,7 +71,7 @@ sent by the app.
 |---|---|---|
 | `Body` | **yes** | The article, as HTML or plain text, up to 100,000 characters. `ArticleContent` or `Content` are accepted as the same field. |
 | `Title` | no | If given, **it becomes the Bite's headline exactly as the author wrote it** (`HeadlineSource: "author"`). If empty, the model writes the headline. |
-| `Format` | no | The Bite's shape: `brief` (one paragraph), `highlights` (bullet points), `brief_highlights` (a paragraph, then bullet points: **the default** since 15 Dec) or `highlights_takeaway` (bullet points, then a closing line). |
+| `Format` | no | The Bite's shape: `brief` (one paragraph), `highlights` (bullet points), `brief_highlights` (a paragraph, then bullet points: **the default** since 15 Dec), `highlights_takeaway` (bullet points, then a closing line), `brief_highlights_takeaway` (all three), or since 30 Dec `comparison` / `steps` (the Bite, then its block, with the `AddBrief` / `AddTakeaway` ticks; see `doc/BITE_LAYOUT_FOR_APPS.md` section 5). |
 | `Advanced` | no | `true` builds the Bite from the article's exact facts and figures. It is slower. |
 | `IncludeFacts` | no | Facts the author wants added, usually ones a previous Advanced Bite left out. Sending them makes the request an Advanced Bite. |
 | `ContentId` | no, but send it | The article id. If a job for the same article is already running, a second tap returns that job instead of starting a new one. |

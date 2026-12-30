@@ -28,6 +28,9 @@ def answers_for(fmt_id):
                              "points": POINTS[1:]},
         "highlights_takeaway": {"headline": head, "points": POINTS[:3],
                                 "takeaway": "Visit our stall at PackExpo Mumbai to see samples."},
+        "brief_highlights_takeaway": {"headline": head, "intro": "GreenPack has opened a second plant in Pune.",
+                                      "points": POINTS[1:],
+                                      "takeaway": "Visit our stall at PackExpo Mumbai to see samples."},
     }[fmt_id]
 
 
@@ -43,7 +46,8 @@ def summarize(fmt_id, *answers, events=None):
 def test_every_format_has_a_prompt_and_the_default_is_brief_highlights():
     prompts = Settings().prompts()
     assert DEFAULT_FORMAT == "brief_highlights" and PARAGRAPH_FORMAT == "brief"   # decided 2026-12-15
-    assert set(FORMATS) == {"brief", "highlights", "brief_highlights", "highlights_takeaway"}
+    assert set(FORMATS) == {"brief", "highlights", "brief_highlights", "highlights_takeaway",
+                            "brief_highlights_takeaway"}
     for fmt in FORMATS.values():
         # Every JSON key the schema needs is named in that format's instruction.
         for key in fmt.schema()["required"]:

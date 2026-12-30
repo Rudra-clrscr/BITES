@@ -92,6 +92,9 @@ class Article:
     format: str = DEFAULT_FORMAT  # an id from app/formats.py, checked by the API
     advanced: bool = False        # Advanced Bite: built on the article's facts and figures
     include_facts: tuple = ()     # facts the author wants in the Bite (from Result.Facts left out)
+    # Format comparison / steps only (app/card_formats.py): an intro first, a takeaway last.
+    add_brief: bool = False
+    add_takeaway: bool = False
 
 
 @dataclass
@@ -132,6 +135,9 @@ class BiteResult:
     # as hashtags in the Bite's own language, then translated into settings suggest.languages
     # (English and Hindi). Each {"Hashtag": "#AutonomousAgents", "Language": "en"}.
     SuggestedHashtags: list[dict] = field(default_factory=list)
+    # Format comparison / steps: the card, with its block (app/card_formats.py). None otherwise:
+    # BitePost.Layout is then suggested from the text.
+    Layout: dict | None = None
 
     def as_dict(self) -> dict:
         return asdict(self)
