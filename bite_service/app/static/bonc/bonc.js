@@ -1906,7 +1906,7 @@ async function openBiteFlow(post, opts = {}) {
            byFormat: {}, gen: 0, jobId: null, lastEventId: 0, done: false, abort: null, result: null, streaming: false,
            warnings: [], draft: { headline: "", summary: "", hashtags: [] }, generated: null,
            layout: (existing && existing.layout) || { ...STANDARD_LAYOUT }, layoutPicked: !!(opts.editOnly && existing && existing.layout),
-           suggestedLayout: null };
+           suggestedLayout: null, addBrief: !!opts.addBrief, addTakeaway: !!opts.addTakeaway };
   $("biteEditor").hidden = true; $("bRegenerate").hidden = true; $("bPublish").disabled = true;
   $("bWarnings").innerHTML = ""; $("bDetails").innerHTML = ""; $("bFacts").hidden = true;
   $("footNote").textContent = "Nothing is published until you press Publish Bite. " + stgNote();
@@ -1916,6 +1916,14 @@ async function openBiteFlow(post, opts = {}) {
     flow.draft = { headline: existing.headline, summary: existing.summary, hashtags: existing.hashtags || [] }; flow.generated = existing.generated || null;
     renderLayoutPick();
     setSteps("review"); setBanner("Editing your published Bite. Changes go live when you press <b>Publish Bite</b>. Pick another format to have it rewritten.", "");
+    return openEditor();
+  }
+  if (opts.own) {
+    // The web's "Write it myself": the author's words as they are. A format rewrites them with AI.
+    flow.draft = { headline: post.title || "", summary: plainText(post.body, post.bodyFormat), hashtags: [] };
+    flow.generated = null; flow.done = true;
+    renderLayoutPick();
+    setSteps("review"); setBanner("Your own Bite, as you wrote it. Edit it and press <b>Publish Bite</b>, or pick a format to have AI shape it.", "");
     return openEditor();
   }
   generate();
@@ -3023,11 +3031,7 @@ const cbState = {
   photoFromPost: false,
   lastPayload: null,
   result: null,
-  postFilter: "article",     // Pick from BONC: "article" | "post" (Quick BONC)
-  tab: "pick",              // step 1: "pick" (from BONC) | "own" (write your own)
-  who: "ai",                // write your own: "ai" (AI shapes it) | "self" (as written)
-  step1Photo: "",           // the cover photo added on step 1
-  ownDraft: null,           // the own title + description, kept while on Pick from BONC
+  postFilter: "all",
   addBrief: false,          // Comparison / Steps: an intro first ...
   addTakeaway: false,       // ... and a takeaway last
   language: { code: null, name: null },   // the Bite's language: detected by the AI, or picked
@@ -3427,7 +3431,7 @@ function cbInsertIntoSummary(prefix) {
 
 async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = "", statusTarget = "cbStep1Status", isRegen = false } = {}) {
   if (cbState.busy) return;
-  cbState.busy = true; cbwUpdate();
+  cbState.busy = true;
   $("cbSubmit").disabled = true;
   $("cbSubmit").textContent = "⏳ AI is processing…";
   if ($("cbCreateFromPostBtn")) {
@@ -3449,7 +3453,7 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
     r = await fetch("/v1/bite/draft", { method: "POST", headers: headers(true), body: JSON.stringify({ ...payload, Wait: true }) });
     resJson = await r.json();
   } catch {
-    cbState.busy = false; cbwUpdate();
+    cbState.busy = false;
     $("cbSubmit").disabled = false;
     $("cbSubmit").textContent = "⚡ Process with AI & Create Bite";
     if ($("cbCreateFromPostBtn")) {
@@ -3468,7 +3472,7 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
     return;
   }
 
-  cbState.busy = false; cbwUpdate();
+  cbState.busy = false;
   $("cbSubmit").disabled = false;
   $("cbSubmit").textContent = "⚡ Process with AI & Create Bite";
   if ($("cbCreateFromPostBtn")) {
@@ -3639,94 +3643,6 @@ function cbRenderPostList() {
   }).join("");
 
   cbUpdateSelectedPostBar();
-  cbwUpdate();
-}
-
-// STEP 1, as the web's "Create a Bite": Pick from BONC, or Write your own (with AI or yourself),
-// a live preview beside it, and one Next that starts the right path.
-function cbwUpdate() {
-  if (!$("cbwNext")) return;
-  const pick = cbState.tab === "pick", self = !pick && cbState.who === "self";
-  $("cbwPick").hidden = !pick; $("cbwOwn").hidden = pick; $("cbwAi").hidden = self;
-  $("cbTitleHint").hidden = self;
-  document.querySelectorAll("[data-cbw-tab]").forEach((b) => {
-    const on = b.dataset.cbwTab === cbState.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on);
-  });
-  document.querySelectorAll("[data-cbw-who]").forEach((b) => {
-    const on = b.dataset.cbwWho === cbState.who; b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
-  });
-  $("cbwTitleCount").textContent = `${$("cbTitle").value.length}/150`;
-  const post = pick && cbState.selectedPostId ? postById(cbState.selectedPostId) : null;
-  const title = post ? stripHtml(post.title || "") : $("cbTitle").value.trim();
-  const text = post ? plainText(post.body, post.bodyFormat) : $("cbBody").value.trim();
-  const img = post ? (post.coverImage || defaultCoverFor(post)) : cbState.step1Photo;
-  $("cbwPrevName").textContent = (S.me && S.me.name) || "You";
-  $("cbwPrevAv").textContent = initials((S.me && S.me.name) || "You");
-  $("cbwPrevTitle").textContent = title;
-  $("cbwPrevText").textContent = text ? (text.length > 320 ? text.slice(0, 320).trimEnd() + "…" : text)
-    : title ? "" : pick ? "Pick an article or a Quick BONC: its title and text show up here." : "Your title and description show up here as you type.";
-  $("cbwPrevImg").hidden = !img;
-  if (img) $("cbwPrevImg").src = img; else $("cbwPrevImg").removeAttribute("src");
-  const ticks = isCardFormat(cbState.format)
-    ? [cbState.addBrief && "brief", "block", cbState.addTakeaway && "takeaway"].filter(Boolean).join(" → ") : "";
-  $("cbwPrevFmt").innerHTML = self ? "✍️ Posted as you write it"
-    : `⚡ AI writes a <b>${esc(formatLabel(cbState.format))}</b> Bite${ticks ? ` · ${esc(ticks)}` : ""}${$("cbAdvanced").checked ? " · Advanced" : ""}`;
-  const ready = pick ? !!cbState.selectedPostId : !!($("cbBody").value.trim() || (self && title));
-  $("cbwNext").disabled = cbState.busy || !ready;
-  $("cbwNext").textContent = cbState.busy ? "⏳ AI is writing…" : "Next";
-}
-
-function wireCbStep1() {
-  const ownFields = () => ({ title: $("cbTitle").value, body: $("cbBody").value });
-  document.querySelector(".cbw-tabs").addEventListener("click", (e) => {
-    const tab = e.target.closest("[data-cbw-tab]");
-    if (!tab || cbState.busy || tab.dataset.cbwTab === cbState.tab) return;
-    if (tab.dataset.cbwTab === "pick") {
-      cbState.ownDraft = ownFields();          // a picked post fills the same fields
-    } else {
-      if (cbState.selectedPostId) $("cbClearBtn").click();
-      const d = cbState.ownDraft || { title: "", body: "" };
-      $("cbTitle").value = d.title; $("cbBody").value = d.body;
-      $("cbSourceType").value = "article"; $("cbContentId").value = "";
-      $("cbBody").dispatchEvent(new Event("input"));
-    }
-    cbState.tab = tab.dataset.cbwTab;
-    cbwUpdate();
-  });
-  document.querySelector(".cbw-who").addEventListener("click", (e) => {
-    const who = e.target.closest("[data-cbw-who]");
-    if (!who || cbState.busy) return;
-    cbState.who = who.dataset.cbwWho;
-    cbwUpdate();
-  });
-  $("cbAdvanced").addEventListener("change", cbwUpdate);
-  $("cbwPhotoBtn").onclick = () => $("cbwPhotoFile").click();
-  $("cbwPhotoFile").addEventListener("change", () => {
-    const f = $("cbwPhotoFile").files && $("cbwPhotoFile").files[0];
-    if (!f) return;
-    const rd = new FileReader();
-    rd.onload = () => { cbState.step1Photo = String(rd.result || ""); cbwShowPhoto(); };
-    rd.readAsDataURL(f);
-  });
-  $("cbwPhotoRemove").onclick = () => { cbState.step1Photo = ""; $("cbwPhotoFile").value = ""; cbwShowPhoto(); };
-  $("cbwNext").onclick = () => {
-    if (cbState.busy) return;
-    if (cbState.tab === "pick") return $("cbCreateFromPostBtn").click();
-    if (cbState.who === "ai") return $("cbSubmit").click();
-    // Write it myself: step 2 with the title, the description and the photo, as written.
-    const { title, body } = ownFields();
-    $("cbWriteOwnBtn").click();
-    $("cbTitle2").value = title.trim();
-    $("cbSummary2").value = body.trim();
-    if (cbState.step1Photo) { cbState.photo = cbState.step1Photo; cbState.color = "blur"; }
-    cbUpdateStep2UI(); cbUpdateCoverPreview();
-  };
-  cbwUpdate();
-}
-function cbwShowPhoto() {
-  $("cbwPhotoOn").hidden = !cbState.step1Photo; $("cbwPhotoBtn").hidden = !!cbState.step1Photo;
-  if (cbState.step1Photo) $("cbwPhotoImg").src = cbState.step1Photo;
-  cbwUpdate();
 }
 
 function cbUpdateSelectedPostBar() {
@@ -3838,11 +3754,9 @@ function initCreateBiteTab() {
   };
 
   $("cbBody").addEventListener("input", () => {
-    $("cbBodyCount").textContent = `${$("cbBody").value.length.toLocaleString()}/10000`;
-    cbwUpdate();
+    const n = $("cbBody").value.trim().length;
+    $("cbBodyCount").textContent = `${n.toLocaleString()} chars`;
   });
-  $("cbTitle").addEventListener("input", cbwUpdate);
-  wireCbStep1();
   $("cbBody").addEventListener("paste", (e) => {
     if ($("cbBodyFormat")?.value === "html") return;
     const pasted = (e.clipboardData || window.clipboardData)?.getData("text/plain") || "";
@@ -3862,13 +3776,12 @@ function initCreateBiteTab() {
     const btn = e.target.closest("[data-cb-format]");
     if (!btn || cbState.busy) return;
     cbState.format = btn.dataset.cbFormat;
-    cbRenderFormatPick(); cbwUpdate();
+    cbRenderFormatPick();
   });
   $("cbFormatTicks").addEventListener("change", (e) => {
     const box = e.target.closest("[data-cb-tick]");
     if (!box) return;
     if (box.dataset.cbTick === "brief") cbState.addBrief = box.checked; else cbState.addTakeaway = box.checked;
-    cbwUpdate();
   });
 
   $("cbClearBtn").onclick = () => {
@@ -3914,7 +3827,7 @@ function initCreateBiteTab() {
     cbRunAiCreate(payload, {
       mode: picked ? "post-ai" : "external-ai",
       sourcePost: picked,
-      coverImage: picked ? (picked.coverImage || "") : (cbState.step1Photo || ""),
+      coverImage: picked ? (picked.coverImage || "") : "",
       statusTarget: "cbStep1Status",
     });
   };
@@ -4258,3 +4171,114 @@ if (window.location.hash === "#admin") {
 } else {
   showView("home");
 }
+
+// ---- Create a Bite: the WEB's window (index.html #webBiteModal). The app's is the Create BONC
+// Bite tab (cbState). Next goes on in the Publish as BONC Bite editor (openBiteFlow). ----
+const wbState = { tab: "pick", who: "ai", filter: "article", selected: null, format: DEFAULT_BITE_FORMAT,
+                  addBrief: false, addTakeaway: false, photo: "" };
+function openWebCreate() {
+  show("webBiteModal");
+  wbRender();
+}
+function wbRender() {
+  const st = wbState, pick = st.tab === "pick", self = !pick && st.who === "self";
+  $("wbPick").hidden = !pick; $("wbOwn").hidden = pick; $("wbAi").hidden = self;
+  document.querySelectorAll("[data-wb-tab]").forEach((b) => { const on = b.dataset.wbTab === st.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+  document.querySelectorAll("[data-wb-who]").forEach((b) => { const on = b.dataset.wbWho === st.who; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+  document.querySelectorAll("[data-wb-filter]").forEach((b) => b.classList.toggle("active", b.dataset.wbFilter === st.filter));
+  $("wbFormats").innerHTML = BITE_FORMATS.map((f) => {
+    const on = st.format === f.id;
+    return `<button type="button" class="format-opt ${on ? "on" : ""}" role="radio" aria-checked="${on}" data-wb-format="${f.id}"
+      title="${esc(f.hint)}">${formatIcon(f.shape)}<span>${esc(f.label)}<small>${esc(f.hint)}</small></span></button>`;
+  }).join("");
+  $("wbTicks").innerHTML = formatTicksHTML(st, "wb");
+  wbRenderList();
+  wbPreview();
+}
+function wbRenderList() {
+  const q = ($("wbSearch").value || "").trim().toLowerCase();
+  const posts = S.posts.filter((p) => p.kind === wbState.filter)
+    .filter((p) => !q || (p.title || "").toLowerCase().includes(q) || (p.body || "").toLowerCase().includes(q))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  $("wbList").innerHTML = posts.length ? posts.map((p) => {
+    const txt = plainText(p.body, p.bodyFormat);
+    const thumb = p.coverImage || defaultCoverFor(p);
+    const on = wbState.selected === p.id;
+    return `<button type="button" class="wb-item ${on ? "on" : ""}" data-wb-post="${esc(p.id)}" aria-pressed="${on}">
+      ${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy">` : `<span class="wb-item-ph">📄</span>`}
+      <span class="wb-item-meta"><b>${esc(p.title || txt.slice(0, 80))}</b><span>${esc(txt.slice(0, 180))}${txt.length > 180 ? "…" : ""}</span>
+      <small>${esc(new Date(p.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }))}</small></span></button>`;
+  }).join("") : `<div class="muted wb-empty">Nothing here yet.</div>`;
+}
+function wbPreview() {
+  const st = wbState, pick = st.tab === "pick", self = !pick && st.who === "self";
+  $("wbTitleCount").textContent = `${$("wbTitle").value.length}/150`;
+  $("wbBodyCount").textContent = `${$("wbBody").value.length.toLocaleString()}/10000`;
+  const post = pick && st.selected ? postById(st.selected) : null;
+  const title = post ? stripHtml(post.title || "") : $("wbTitle").value.trim();
+  const text = post ? plainText(post.body, post.bodyFormat) : $("wbBody").value.trim();
+  const img = post ? (post.coverImage || defaultCoverFor(post)) : st.photo;
+  const name = (S.me && S.me.name) || "You";
+  $("wbPrevName").textContent = name; $("wbPrevAv").textContent = initials(name);
+  $("wbPrevTitle").textContent = title;
+  $("wbPrevText").textContent = text ? (text.length > 320 ? text.slice(0, 320).trimEnd() + "…" : text)
+    : title ? "" : pick ? "Pick an article or a Quick BONC: its title and text show up here." : "Your title and description show up here as you type.";
+  $("wbPrevImg").hidden = !img;
+  if (img) $("wbPrevImg").src = img; else $("wbPrevImg").removeAttribute("src");
+  const order = isCardFormat(st.format) ? [st.addBrief && "brief", "block", st.addTakeaway && "takeaway"].filter(Boolean).join(" → ") : "";
+  $("wbPrevFmt").innerHTML = self ? "✍️ Posted as you write it"
+    : `⚡ AI writes a <b>${esc(formatLabel(st.format))}</b> Bite${order ? ` · ${esc(order)}` : ""}${$("wbAdvanced").checked ? " · Advanced" : ""}`;
+  $("wbNext").disabled = pick ? !st.selected : !($("wbBody").value.trim() || (self && title));
+}
+function wbOwnPost() {
+  const name = (S.me && S.me.name) || "You";
+  return { id: "w-" + uid(), kind: "article", mine: true, authorName: name, authorRole: S.me && S.me.role,
+           coverImage: wbState.photo || "", title: $("wbTitle").value.trim(), body: $("wbBody").value.trim(),
+           bodyFormat: "text", createdAt: Date.now(), likes: 0 };
+}
+(function wireWebCreate() {
+  if (!$("webBiteModal")) return;
+  $("wbClose").onclick = () => hide("webBiteModal");
+  $("wbTabs").addEventListener("click", (e) => { const b = e.target.closest("[data-wb-tab]"); if (b) { wbState.tab = b.dataset.wbTab; wbRender(); } });
+  $("wbWho").addEventListener("click", (e) => { const b = e.target.closest("[data-wb-who]"); if (b) { wbState.who = b.dataset.wbWho; wbRender(); } });
+  $("wbFilters").addEventListener("click", (e) => { const b = e.target.closest("[data-wb-filter]"); if (b) { wbState.filter = b.dataset.wbFilter; wbState.selected = null; wbRender(); } });
+  $("wbSearch").addEventListener("input", wbRenderList);
+  $("wbList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-wb-post]"); if (!b) return;
+    wbState.selected = wbState.selected === b.dataset.wbPost ? null : b.dataset.wbPost;
+    wbRenderList(); wbPreview();
+  });
+  $("wbTitle").addEventListener("input", wbPreview);
+  $("wbBody").addEventListener("input", wbPreview);
+  $("wbAdvanced").addEventListener("change", wbPreview);
+  $("wbFormats").addEventListener("click", (e) => { const b = e.target.closest("[data-wb-format]"); if (b) { wbState.format = b.dataset.wbFormat; wbRender(); } });
+  $("wbTicks").addEventListener("change", (e) => {
+    const box = e.target.closest("[data-wb-tick]"); if (!box) return;
+    if (box.dataset.wbTick === "brief") wbState.addBrief = box.checked; else wbState.addTakeaway = box.checked;
+    wbPreview();
+  });
+  $("wbPhotoBtn").onclick = () => $("wbPhotoFile").click();
+  $("wbPhotoFile").addEventListener("change", () => {
+    const f = $("wbPhotoFile").files && $("wbPhotoFile").files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => { wbState.photo = String(rd.result || ""); wbShowPhoto(); };
+    rd.readAsDataURL(f);
+  });
+  $("wbPhotoRemove").onclick = () => { wbState.photo = ""; $("wbPhotoFile").value = ""; wbShowPhoto(); };
+  $("wbNext").onclick = () => {
+    const st = wbState;
+    const opts = { format: st.format, advanced: $("wbAdvanced").checked, addBrief: st.addBrief, addTakeaway: st.addTakeaway };
+    if (st.tab === "pick") {
+      const post = postById(st.selected); if (!post) return;
+      hide("webBiteModal"); return openBiteFlow(post, opts);
+    }
+    hide("webBiteModal");
+    openBiteFlow(wbOwnPost(), st.who === "self" ? { own: true } : opts);
+  };
+})();
+function wbShowPhoto() {
+  $("wbPhotoOn").hidden = !wbState.photo; $("wbPhotoBtn").hidden = !!wbState.photo;
+  if (wbState.photo) $("wbPhotoImg").src = wbState.photo;
+  wbPreview();
+}
+if ($("topCreateBiteBtn") && $("webBiteModal")) $("topCreateBiteBtn").onclick = openWebCreate;
