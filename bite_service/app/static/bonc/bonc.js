@@ -831,8 +831,9 @@ const BITE_LAYOUTS = [
   { id: "text_only", label: "Text only", hint: "No image", Image: "hidden", KeyPoints: "inline" },
 ];
 const LAYOUT_IMAGE = [["top", "Top"], ["middle", "Middle"], ["hidden", "Hidden"]];
-// "middle": the box right under the image (the app's "In the middle"); with no image there, where start is.
-const LAYOUT_KEY_POINTS = [["start", "At the top"], ["middle", "In the middle"], ["end", "At the end"], ["inline", "In the text"]];
+// The API also takes "middle" (the box right under the image, the app's "In the middle"): not offered
+// here, but a Bite saved with it is still drawn so.
+const LAYOUT_KEY_POINTS = [["start", "At the top"], ["end", "At the end"], ["inline", "In the text"]];
 const STANDARD_LAYOUT = { Image: "top", KeyPoints: "end" };
 
 function splitSummary(summary) {
