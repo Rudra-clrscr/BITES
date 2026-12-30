@@ -15,15 +15,26 @@ read it in theirs (POST /v1/bite/translate). It runs in the same one-at-a-time q
     4. Warnings: a figure that is not in the original (`number_not_in_source`), a figure of the
        original that is missing (`number_left_out`), still the wrong language, a cut.
 
+THE CARD'S PIECES (31 Dec 2026). With the Bite's `Layout`, its tag, callout text, comparison and
+steps are translated in the SAME call, as more keys of the JSON (`card_fields`), each list with
+exactly as many items; the answer's Layout is the same layout with those words translated and
+held to the card's lengths. The positions, the style and the callout's Label stay as they are:
+the five labels the apps know ("Key metric", "Highlight", "Takeaway", "Key shift", "Protocol")
+are keys - a "Takeaway" callout goes with the key points - and the app shows them in its own
+words. An author's own label is translated.
+
 Only languages in app/language.LANGUAGES can be asked for: those are the ones the checks know.
 """
 from __future__ import annotations
 
 import json
+import re
 import threading
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING
 
+from app.bite_card import (CALLOUT_LABEL_MAX, CALLOUT_LABELS, CALLOUT_MAX, ITEM_MAX, SIDE_LABEL_MAX,
+                            STEP_TEXT_MAX, STEP_TITLE_MAX, TAG_MAX, clip)
 from app.facts import numbers as _numbers
 from app.formats import BULLET, get_format
 from app.hashtags import MAX_HASHTAGS
@@ -31,7 +42,7 @@ from app.hashtags import normalize as normalize_hashtags
 from app.language import LANGUAGES, Detected, lacks_hindi, resolve, wrong_language
 from app.llm import Completion
 from app.output import OutputError, StreamReader, clean, parse
-from app.textlen import COUNT_RULE, read_time_sec, script_of
+from app.textlen import COUNT_RULE, read_time_sec, script_counts, script_of
 
 if TYPE_CHECKING:
     from app.summarizer import OnEvent, Summarizer
@@ -46,6 +57,7 @@ class TranslateRequest:
     source: str | None = None      # the Bite's language, when the caller knows it
     source_type: str = "article"
     content_id: str | None = None
+    layout: dict | None = None     # the Bite's Layout (app/bite_layout.parse): its words go too
     # Read by app/jobs.py for every job: a translation is not a format or an Advanced Bite.
     format: str | None = None
     advanced: bool = False
@@ -75,9 +87,89 @@ class TranslationResult:
     Model: str | None = None
     PromptVersion: str | None = None
     Timing: dict = field(default_factory=dict)
+    Layout: dict | None = None     # the request's Layout, its words translated; None when not sent
 
     def as_dict(self) -> dict:
         return asdict(self)
+
+
+# The labels the apps know: kept, never translated (see the module's docstring).
+KEPT_LABELS = {x.casefold() for x in (*CALLOUT_LABELS, "Protocol")}
+
+
+def card_fields(layout: dict | None) -> dict:
+    """The words of a layout to translate, as flat JSON keys the model fills: {"tag": "...",
+    "callout": "...", "left": [...], "steps": [{"title": ..., "text": ...}], ...}. Only what the
+    card has. A step is one object, its title and text together: as two lists, the 2B model put
+    a Tamil step's text under another step's title and wrote one step twice (31 Dec)."""
+    if not layout:
+        return {}
+    out: dict = {}
+    if layout.get("Tag"):
+        out["tag"] = layout["Tag"]
+    callout = layout.get("Callout") or {}
+    if callout.get("Text"):
+        if callout.get("Label") and callout["Label"].casefold() not in KEPT_LABELS:
+            out["callout_label"] = callout["Label"]
+        out["callout"] = callout["Text"]
+    cmp = layout.get("Comparison") if layout.get("Style") == "comparison" else None
+    if cmp:
+        out["left_label"], out["left"] = cmp["Left"]["Label"], list(cmp["Left"]["Items"])
+        out["right_label"], out["right"] = cmp["Right"]["Label"], list(cmp["Right"]["Items"])
+    steps = layout.get("Steps") if layout.get("Style") == "steps" else None
+    if steps:
+        out["steps"] = [{"title": s["Title"], "text": s.get("Text") or ""} for s in steps]
+    return out
+
+
+def _words(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return " ".join(_words(v) for v in value)
+    if isinstance(value, dict):
+        return " ".join(_words(v) for v in value.values())
+    return ""
+
+
+def card_texts(fields: dict) -> str:
+    """Every word of card_fields (or of the model's answer to them), for the checks."""
+    return " ".join(_words(v) for v in fields.values())
+
+
+def translated_layout(layout: dict, asked: dict, answer: dict) -> dict:
+    """`layout` with the words the model translated (`answer`, keyed as `asked`). A piece it left
+    out or emptied keeps the original's words; each is held to the card's length."""
+    def text(key: str, limit: int) -> str:
+        value = answer.get(key)
+        value = clip(value, limit) if isinstance(value, str) else ""
+        return value or asked[key]
+
+    def items(key: str, limit: int) -> list[str]:
+        value = answer.get(key)
+        value = value if isinstance(value, list) and len(value) == len(asked[key]) else asked[key]
+        # an empty one stays empty (a step with no text); a dropped one keeps the original
+        return [(clip(v, limit) if isinstance(v, str) else "") or a if a else "" for v, a in zip(value, asked[key])]
+
+    out = dict(layout)
+    if "tag" in asked:
+        out["Tag"] = text("tag", TAG_MAX)
+    if "callout" in asked:
+        out["Callout"] = {"Label": text("callout_label", CALLOUT_LABEL_MAX) if "callout_label" in asked
+                          else layout["Callout"]["Label"], "Text": text("callout", CALLOUT_MAX)}
+    if "left" in asked:
+        out["Comparison"] = {"Left": {"Label": text("left_label", SIDE_LABEL_MAX), "Items": items("left", ITEM_MAX)},
+                             "Right": {"Label": text("right_label", SIDE_LABEL_MAX), "Items": items("right", ITEM_MAX)}}
+    if "steps" in asked:
+        got = answer.get("steps")
+        got = got if isinstance(got, list) and len(got) == len(asked["steps"]) else [{}] * len(asked["steps"])
+        out["Steps"] = []
+        for new, old in zip(got, asked["steps"]):
+            new = new if isinstance(new, dict) else {}
+            title = clip(new.get("title"), STEP_TITLE_MAX) if isinstance(new.get("title"), str) else ""
+            text = clip(new.get("text"), STEP_TEXT_MAX) if isinstance(new.get("text"), str) else ""
+            out["Steps"].append({"Title": title or old["title"], "Text": (text or old["text"]) if old["text"] else ""})
+    return out
 
 
 def structure(summary: str) -> tuple[str, dict]:
@@ -98,10 +190,12 @@ def structure(summary: str) -> tuple[str, dict]:
             return "brief_highlights", {"intro": " ".join(before), "points": points}
         if after and not before:
             return "highlights_takeaway", {"points": points, "takeaway": " ".join(after)}
+        return "brief_highlights_takeaway", {"intro": " ".join(before), "points": points,
+                                             "takeaway": " ".join(after)}
     return "brief", {"summary": "\n".join(lines)}
 
 
-def _schema(fmt, fields: dict, hashtags: list[str]) -> dict:
+def _schema(fmt, fields: dict, hashtags: list[str], card: dict | None = None) -> dict:
     """The answer's JSON schema: the same keys as the request, exactly as many points."""
     props: dict = {"headline": {"type": "string"}}
     for p in fmt.parts:
@@ -110,6 +204,14 @@ def _schema(fmt, fields: dict, hashtags: list[str]) -> dict:
             props[p.name] = {"type": "array", "items": {"type": "string"}, "minItems": n, "maxItems": n}
         else:
             props[p.name] = {"type": "string"}
+    for key, value in (card or {}).items():
+        if key == "steps":
+            step = {"type": "object", "properties": {"title": {"type": "string"}, "text": {"type": "string"}},
+                    "required": ["title", "text"], "additionalProperties": False}
+            props[key] = {"type": "array", "items": step, "minItems": len(value), "maxItems": len(value)}
+        else:
+            props[key] = ({"type": "array", "items": {"type": "string"}, "minItems": len(value), "maxItems": len(value)}
+                          if isinstance(value, list) else {"type": "string"})
     if hashtags:
         props["hashtags"] = {"type": "array", "items": {"type": "string"},
                              "minItems": len(hashtags), "maxItems": len(hashtags)}
@@ -120,6 +222,17 @@ def _keys(payload: dict) -> str:
     """The keys the answer must have, as the prompt shows them: {"headline": "...", ...}."""
     shape = {k: (["..."] * len(v) if isinstance(v, list) else "...") for k, v in payload.items()}
     return json.dumps(shape, ensure_ascii=False)
+
+
+# Latin letters with accents (Latin Extended-A/B and Additional): Vietnamese, not a brand name.
+_ACCENTED = re.compile("[\u0100-\u024f\u1e00-\u1eff]")
+
+
+def _answer(raw: str) -> dict:
+    """The model's whole JSON object (the card's keys are not part of the Bite format)."""
+    from app.output import parse_json_object
+
+    return parse_json_object(raw)
 
 
 def _number_warnings(original: str, translated: str) -> list[dict]:
@@ -155,10 +268,12 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
         # of 3). Hindi into English and English into Hinglish it does well: go through English.
         english = translate(s, replace(req, target="en", source="hi"), cancel=cancel)
         result = translate(s, replace(req, headline=english.Headline, summary=english.Summary,
-                                      hashtags=tuple(english.Hashtags), source="en"), on_event, cancel)
+                                      hashtags=tuple(english.Hashtags), source="en", layout=english.Layout),
+                           on_event, cancel)
         # Measured against the Hindi original, not the English in between.
         warnings = [w for w in result.Warnings if w["Code"] not in ("number_not_in_source", "number_left_out")]
-        warnings += _number_warnings(f"{req.headline}\n{req.summary}", f"{result.Headline} {result.Summary}")
+        warnings += _number_warnings(f"{req.headline}\n{req.summary} {card_texts(card_fields(req.layout))}",
+                                     f"{result.Headline} {result.Summary} {card_texts(card_fields(result.Layout))}")
         return replace(result, SourceLanguage=source.code, SourceLanguageName=source.name,
                        Attempts=english.Attempts + result.Attempts, Warnings=warnings,
                        Timing={**result.Timing, "TotalMs": (english.Timing.get("TotalMs") or 0)
@@ -167,8 +282,10 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
     fmt_id, fields = structure(req.summary)
     fmt = get_format(fmt_id)
     tags_in = list(req.hashtags)[:MAX_HASHTAGS]
-    payload = {"headline": req.headline, **fields, **({"hashtags": tags_in} if tags_in else {})}
-    schema = _schema(fmt, fields, tags_in)
+    card = card_fields(req.layout)
+    payload = {"headline": req.headline, **fields, **card, **({"hashtags": tags_in} if tags_in else {})}
+    schema = _schema(fmt, fields, tags_in, card)
+    original = f"{original} {card_texts(card)}" if card else original
     names = {**s._placeholders(), "language": target.prompt_name}
     request = s.prompts.translate.format(bite=json.dumps(payload, ensure_ascii=False, indent=1),
                                          keys=_keys(payload), **names)
@@ -182,10 +299,29 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
             return "english"
         return why
 
+    # Letters of a third script in the answer: the 2B model once wrote Korean syllables inside
+    # a Hindi step ("सबसे 어둡े अयल", 31 Dec). The target's script, Latin (names) and the
+    # Bite's own script (a name left as written) are fine.
+    allowed = {target.script, "latin", "other", script_of(req.summary)}
+
+    def stray(*texts: str) -> list[str]:
+        found = {k for t in texts for k in script_counts(t) if k not in allowed}
+        if target.script != "latin" and any(_ACCENTED.search(t) for t in texts):
+            # Latin letters are fine in a Hindi or Tamil Bite for names ("GreenPack"), but not
+            # Vietnamese ones: "सबसे tối अयाल" (31 Dec).
+            found.add("latin")
+        return sorted(found)
+
+    def card_words(answer: dict) -> str:
+        return " ".join(_words(answer.get(k)) for k in card)
+
+    def bad(headline: str, summary: str, answer: dict) -> bool:
+        return bool(wrong(summary) or wrong(headline) or stray(headline, summary, card_words(answer)))
+
     completions: list[Completion] = []
     attempts, reason = 0, None
     invalid_left, language_left = retries.invalid_output, retries.language
-    best = None            # (headline, summary, hashtags) of an answer in the wrong language
+    best = None            # (headline, summary, hashtags, answer) of an answer in the wrong language
     while True:
         attempts += 1
         if attempts > 1:
@@ -211,29 +347,32 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
                 reason = "invalid_output"
                 continue
             if best is not None:
-                headline, summary, hashtags = best
+                headline, summary, hashtags, answer = best
                 break
             code = "empty_summary" if e.code == "empty_field" else "invalid_output"
             raise SummaryFailed(code, e.message) from None
         hashtags = normalize_hashtags(out.hashtags or [], limit=MAX_HASHTAGS) if tags_in else []
-        if (wrong(summary) or wrong(headline)) and language_left > 0:
+        answer = _answer(completion.text) if card else {}
+        if bad(headline, summary, answer) and language_left > 0:
             # Start again from the request with a reminder, not as a follow-up: the model
             # tends to repeat a wrong answer it can see (see the Hinglish retry in summarizer).
             language_left -= 1
-            best = best or (headline, summary, hashtags)
+            best = best or (headline, summary, hashtags, answer)
             reason = "wrong_language"
             messages = [system, {"role": "user", "content": request + "\n\n"
                                  + s.prompts.translate_fix.format(**names)}]
             continue
-        if best is not None and (wrong(summary) or wrong(headline)) and not (wrong(best[1]) or wrong(best[0])):
-            headline, summary, hashtags = best
+        if best is not None and bad(headline, summary, answer) and not bad(*best[:2], best[3]):
+            headline, summary, hashtags, answer = best
         break
 
+    layout = translated_layout(req.layout, card, answer) if card else req.layout
     cut = s._fit(summary, fmt)
     summary = cut.text
     headline = s._cut(headline or req.headline, lim.headline_max_chars).text
 
-    warnings: list[dict] = _number_warnings(original, f"{headline} {summary}")
+    warnings: list[dict] = _number_warnings(original, f"{headline} {summary} {card_texts(card_fields(layout))}"
+                                            if card else f"{headline} {summary}")
     for text in (summary, headline):
         why = wrong(text)
         if why == "script":
@@ -242,6 +381,10 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
         if why == "english":
             warnings.append({"Code": "language_mismatch", "Values": [target.code, "en"]})
             break
+    else:
+        others = stray(headline, summary, card_texts(card_fields(layout)) if card else "")
+        if others:
+            warnings.append({"Code": "script_mismatch", "Values": [target.script, others[0]]})
     if cut.how != "none":
         warnings.append({"Code": "summary_cut", "Values": [cut.how]})
 
@@ -255,7 +398,7 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
         ReadTimeSec=read_time_sec(summary, words_per_minute=rt.words_per_minute,
                                   step_sec=rt.step_sec, minimum_sec=rt.minimum_sec),
         Script=script_of(summary), Attempts=attempts, Cut=cut.how, Format=fmt.id, Warnings=warnings,
-        Model=s.settings.llm.name, PromptVersion=s.prompts.version,
+        Model=s.settings.llm.name, PromptVersion=s.prompts.version, Layout=layout,
         Timing={"TtftMs": completions[0].ttft_ms, "TotalMs": sum(c.total_ms or 0 for c in completions),
                 "PromptTokens": completions[0].prompt_tokens,
                 "CompletionTokens": sum(c.completion_tokens or 0 for c in completions) or None},

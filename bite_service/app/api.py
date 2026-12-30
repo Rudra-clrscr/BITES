@@ -1051,12 +1051,17 @@ def translate_bite():
         if isinstance(content_id, bool) or not isinstance(content_id, (str, int)):
             return _error(400, "invalid_field", "ContentId must be a string or an integer", field="ContentId")
         content_id = str(content_id).strip()[:MAX_CONTENT_ID_CHARS] or None
+    try:
+        # The card's words (tag, callout, comparison, steps) are translated with the Bite.
+        layout = bite_layout.parse(body.get("Layout"))
+    except ValueError as e:
+        return _error(400, "invalid_field", str(e), field="Layout")
     own = source.code if source else resolve(None, summary).code
     if own == target.code:
         return _error(422, "same_language", f"the Bite is already in {target.name}")
     req = TranslateRequest(headline=headline.strip(), summary=summary.strip(), target=target.code,
                            hashtags=tuple(t.strip() for t in hashtags), source=source.code if source else None,
-                           source_type=source_type, content_id=content_id)
+                           source_type=source_type, content_id=content_id, layout=layout)
     return _queue(req, "Translation")
 
 

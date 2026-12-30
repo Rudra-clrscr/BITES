@@ -728,6 +728,9 @@ paths:
         Warnings: `number_not_in_source` (a figure the original does not have),
         `number_left_out` (a figure of the original that is missing), `script_mismatch` /
         `language_mismatch` (still not in the language asked for), `summary_cut`.
+
+        Send the Bite's `Layout` too and its card is translated with it, in the same call: the tag,
+        the callout, the comparison and the steps come back in `Result.Layout`.
       operationId: translateBite
       requestBody:
         required: true
@@ -2211,6 +2214,10 @@ components:
         Headline: {type: string, maxLength: 1000}
         Summary: {type: string, description: "The Bite's text, at most 750 characters (the Bite limit). Bullet points start with `• `, one per line, and stay bullet points."}
         Hashtags: {type: array, maxItems: 5, items: {type: string}, description: "Translated too, when given."}
+        Layout:
+          allOf: [{$ref: "#/components/schemas/Layout"}]
+          nullable: true
+          description: "The Bite's Layout, when it has one. Its words (Tag, the Callout's Text, the Comparison's labels and points, the Steps) are translated in the same call and come back in `Result.Layout`; the positions, the Style and the Callout's Label stay as sent. The labels the apps know (Key metric, Highlight, Takeaway, Key shift, Protocol) are kept as keys; an author's own label is translated. Checked like a save's Layout (400 `invalid_field`, field `Layout`)."
         TargetLanguage: {type: string, description: "A `Code` from `GET /v1/bite/languages` (or its English name): `en`, `hi`, `hi-Latn`, `mr`, `bn`, `gu`, `pa`, `or`, `ta`, `te`, `kn`, `ml`, `ur`, `es`, `fr`, `de`, `nl`, `da`, `it`, `af`, `ja`, `ko`, `zh`, `ar`."}
         SourceLanguage: {type: string, description: "The Bite's language, if you know it (`Result.Language`). Detected otherwise."}
         ContentId:
@@ -2239,11 +2246,15 @@ components:
         Script: {type: string}
         Attempts: {type: integer}
         Cut: {type: string, enum: [none, point, sentence, word, hard]}
-        Format: {type: string, description: "The structure kept: brief, highlights, brief_highlights or highlights_takeaway."}
+        Format: {type: string, description: "The structure kept: brief, highlights, brief_highlights, highlights_takeaway or brief_highlights_takeaway."}
         Warnings: {type: array, items: {$ref: "#/components/schemas/Warning"}}
         Model: {type: string}
         PromptVersion: {type: string}
         Timing: {type: object, additionalProperties: true}
+        Layout:
+          allOf: [{$ref: "#/components/schemas/Layout"}]
+          nullable: true
+          description: "The request's Layout with its words translated (null when none was sent). Show it with the translated Bite, and send it with the save when the author keeps the translation."
 
     LanguageOption:
       type: object
