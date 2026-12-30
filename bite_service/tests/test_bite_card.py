@@ -76,10 +76,26 @@ def test_steps_and_a_takeaway(card):
     assert res["Callout"] == {"Label": "Takeaway", "Text": "Reskill before 2027"}
 
 
-def test_a_figure_the_bite_does_not_have_is_flagged(card):
-    c, _ = card(json.dumps({"tag": "Market pulse", "callout_label": "Key metric", "callout": "95% of calls automated"}))
+def test_a_figure_the_bite_does_not_have_is_asked_again_then_flagged(card):
+    wrong = json.dumps({"tag": "Market pulse", "callout_label": "Key metric", "callout": "95% of calls automated"})
+    c, client = card(wrong, wrong)
     res = post(c, "extras").get_json()["Data"]["Result"]
     assert res["Warnings"] == [{"Code": "number_not_in_source", "Values": ["95"]}]
+    assert res["Attempts"] == 2 and "95" in client.calls[1][-1]["content"]
+
+
+def test_a_figure_put_right_on_the_second_answer_is_kept(card):
+    wrong = json.dumps({"tag": "Market pulse", "callout_label": "Key metric", "callout": "95% of calls automated"})
+    c, _ = card(wrong, EXTRAS)
+    res = post(c, "extras").get_json()["Data"]["Result"]
+    assert res["Warnings"] == [] and res["Callout"]["Text"] == "70-80% of calls resolved by AI"
+
+
+def test_an_unusable_second_answer_keeps_the_first_card(card):
+    wrong = json.dumps({"tag": "Market pulse", "callout_label": "Key metric", "callout": "95% of calls automated"})
+    c, _ = card(wrong, "not json")
+    res = post(c, "extras").get_json()["Data"]["Result"]
+    assert res["Tag"] == "Market pulse" and res["Warnings"][0]["Values"] == ["95"]
 
 
 def test_an_unusable_answer_is_asked_again_then_fails(card):

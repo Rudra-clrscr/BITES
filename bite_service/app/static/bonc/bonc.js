@@ -1079,6 +1079,10 @@ function cardHTML(d) {
     </div>`;
   const midImage = imgPos === "middle" && coverImg
     ? `<div class="cimg-mid"><img src="${esc(coverImg)}" alt="${esc(d.headline || "Bite image")}" /></div>` : "";
+  const topImage = imgPos !== "top" ? "" : lay && coverImg
+    ? `<div class="cimg-mid cimg-top"><img src="${esc(coverImg)}" alt="${esc(d.headline || "Bite image")}" /></div>` : coverHtml;
+  // "At the top" is the very top of the card: the box (or block) above the image and the title.
+  const startFirst = !!slots.start;
 
   return `${bars}
     <div class="ctop">
@@ -1087,8 +1091,9 @@ function cardHTML(d) {
       ${topActions}
       <span class="cpill">${d.total ? `${d.index + 1} / ${d.total}` : "Preview"}</span>
     </div>
-    ${imgPos !== "top" ? "" : lay && coverImg ? `<div class="cimg-mid cimg-top"><img src="${esc(coverImg)}" alt="${esc(d.headline || "Bite image")}" /></div>` : coverHtml}
+    ${startFirst ? "" : topImage}
     <div class="cscroll">
+    ${startFirst ? slots.start + topImage : ""}
     ${lay && lay.Tag ? cardTagHTML(lay) : `<span class="cchip">Summary of ${esc(d.authorName || "this member")}'s ${label}</span>`}
     <div class="chead ${d.streaming && !d.summary ? "caret" : ""}">${head}</div>
     ${d.tagline ? `<div class="cchip" style="background:rgba(245,179,1,0.12);color:#fde68a;border-color:rgba(245,179,1,0.3)">${esc(d.tagline)}</div>` : ""}
@@ -1097,7 +1102,6 @@ function cardHTML(d) {
       <div><div class="n">${esc(d.authorName)}</div><div class="r">${esc(d.authorRole ? d.authorRole + " · " : "")}${esc(ago(d.createdAt || Date.now()))}${d.location ? ` · 📍 ${esc(d.location)}` : ""}${d.languageName ? ` · 🌐 ${esc(d.languageName)}` : ""}</div></div>
     </div>
     ${!lay && Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-    ${slots.start}
     ${midImage}
     ${slots.middle}
     <div class="cbody bsum${(boxed || block) && !bodyText ? " empty" : ""}">${body}</div>
@@ -3734,6 +3738,7 @@ function cbOpenPreviewModal() {
       <span class="cbp-status-pill">Not posted yet</span>
     </div>
     <div class="cbp-body">
+      ${place.slots.start}
       ${lay.Image === "top" ? photo : ""}
       ${lay.Tag ? cardTagHTML(lay) : `<span class="cbp-mode-pill">${modeLabel}</span>`}
       <div class="cbp-quote" aria-hidden="true"><svg width="26" height="20" viewBox="0 0 26 20" fill="currentColor"><path d="M10.5 0H2C.9 0 0 .9 0 2v8c0 1.1.9 2 2 2h4.2L4 20h4.5l3-8.2V2c0-1.1-.4-2-1-2zm14.5 0h-8.5c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h4.2L18.5 20H23l3-8.2V2c0-1.1-.4-2-1-2z"/></svg></div>
@@ -3746,7 +3751,6 @@ function cbOpenPreviewModal() {
           <small>${esc(S.me.role || "BONC Member")} · just now${location ? ` · 📍 ${esc(location)}` : ""}</small>
         </div>
       </div>
-      ${place.slots.start}
       ${lay.Image === "middle" ? photo : ""}
       ${place.slots.middle}
       <div class="cbp-summary">${cbHighlightTags(bodyText)}</div>

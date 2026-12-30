@@ -93,6 +93,28 @@ def test_split_takeaway_and_a_long_takeaway_keeps_its_first_sentence():
     assert callout_text(long) == "Book a visit to the Pune plant this month"
 
 
+def test_the_block_is_written_from_the_article_and_the_takeaway_asked_short():
+    r, client = run("steps", bite(takeaway=True), STEPS, takeaway=True)
+    summary_ask, card_ask = client.calls[0][-1]["content"], client.calls[1][-1]["content"]
+    assert "at most 15 words" in summary_ask                  # the takeaway fits its callout
+    assert "<article>" in card_ask and LONG_BODY.split()[0] in card_ask   # the article's own steps
+    assert '"First"' in card_ask and POINTS[1] in card_ask     # with the Bite beside it
+    # a plain Bite is not asked for a short takeaway
+    _, plain = run("steps", bite(), STEPS)
+    assert "at most 15 words" not in plain.calls[0][-1]["content"]
+
+
+def test_a_takeaway_too_long_for_the_callout_is_said_again_not_cut():
+    long = "Clinics that " + "keep " * 30 + "logs live save doses"
+    out = json.loads(bite(takeaway=True))
+    out["takeaway"] = long
+    r, client = run("steps", json.dumps(out), STEPS, json.dumps({"takeaway": "Live logs save doses."}), takeaway=True)
+    assert r.Layout["Callout"] == {"Label": "Takeaway", "Text": "Live logs save doses"}
+    assert long in client.calls[2][-1]["content"]
+    # the model failing that too: cut, as before
+    assert callout_text(long, lambda t: None).endswith("…")
+
+
 def test_the_draft_answer_carries_the_card_in_bite_post():
     app, _ = make_app([bite(True, True), COMPARISON])
     c = app.test_client()

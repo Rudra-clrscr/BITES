@@ -17,8 +17,13 @@ one-at-a-time queue as Bites (app/jobs.py):
     comparison   the two sides, and the change between them as a "Key shift" callout
     steps        the steps, and a "Takeaway" callout
 
-The grammar holds the model to the shape; lengths are clipped here at a word boundary. The
-author can change every word before posting; POST /v1/bite/draft/save keeps it in Layout.
+The grammar holds the model to the shape; lengths are clipped here at a word boundary. A figure
+the card has and its source does not is asked for again once (number_fix); still there, it is a
+number_not_in_source warning. The author can change every word before posting; POST
+/v1/bite/draft/save keeps it in Layout.
+
+Format comparison / steps of a new Bite (app/card_formats.py) send the article too (`source`):
+their block is written from it, so the steps are the article's own, in its order.
 """
 from __future__ import annotations
 
@@ -32,7 +37,7 @@ from typing import TYPE_CHECKING
 import yaml
 
 from app.language import resolve
-from app.llm import Completion
+from app.llm import Completion, LlmError
 from app.output import clean
 
 if TYPE_CHECKING:
@@ -40,6 +45,7 @@ if TYPE_CHECKING:
 
 PROMPT_FILE = Path(__file__).resolve().parent.parent / "config" / "prompts" / "bite_card.yaml"
 KINDS = ("extras", "comparison", "steps")
+FROM_ARTICLE = ("comparison", "steps")   # kinds with a *_article prompt
 # The labels the model picks a callout's from. An author may type their own (bite_layout).
 CALLOUT_LABELS = ("Key metric", "Highlight", "Takeaway", "Key shift")
 TAG_MAX = 30
@@ -60,6 +66,7 @@ class CardRequest:
     kind: str                       # one of KINDS, checked by the API
     source_type: str = "article"
     content_id: str | None = None
+    source: str = ""                # the article, as the summary saw it (card formats only)
     # Read by app/jobs.py for every job: a card is not a format or an Advanced Bite.
     format: str | None = None
     advanced: bool = False
@@ -179,10 +186,32 @@ def _texts(fields: dict) -> str:
 def prompts() -> dict:
     """config/prompts/bite_card.yaml, read once. Raises ValueError when a prompt is missing."""
     raw = yaml.safe_load(PROMPT_FILE.read_text(encoding="utf-8")) or {}
-    missing = [k for k in ("version", "system", *KINDS) if not raw.get(k)]
+    missing = [k for k in ("version", "system", *KINDS, *(f"{k}_article" for k in FROM_ARTICLE),
+                           "number_fix", "takeaway_short") if not raw.get(k)]
     if missing:
         raise ValueError(f"{PROMPT_FILE}: missing {', '.join(missing)}")
     return {k: str(v) for k, v in raw.items()}
+
+
+def short_takeaway(s: "Summarizer", text: str, cancel: threading.Event | None = None) -> str | None:
+    """`text` said again in one sentence that fits a callout (CALLOUT_MAX), by one short model
+    call. None when the model fails or its sentence is still too long; a cancel is raised."""
+    p = prompts()
+    language = resolve(None, text)
+    messages = [{"role": "system", "content": p["system"].format(language=language.name)},
+                {"role": "user", "content": p["takeaway_short"].format(takeaway=text, language=language.name)}]
+    schema = {"type": "object", "properties": {"takeaway": {"type": "string"}},
+              "required": ["takeaway"], "additionalProperties": False}
+    try:
+        out = json.loads(s.client.complete(messages, schema=schema, cancel=cancel).text)
+    except LlmError as e:
+        if e.code == "cancelled" or (cancel is not None and cancel.is_set()):
+            raise
+        return None
+    except ValueError:
+        return None
+    short = clean(str(out.get("takeaway") or "") if isinstance(out, dict) else "", max_emoji=0).strip(" ;,:-")
+    return short if 0 < len(short) <= CALLOUT_MAX else None
 
 
 def write_card(s: "Summarizer", req: CardRequest, on_event: "OnEvent | None" = None,
@@ -192,30 +221,51 @@ def write_card(s: "Summarizer", req: CardRequest, on_event: "OnEvent | None" = N
     p = prompts()
     language = resolve(None, req.summary)
     bite = f"{req.headline}\n{req.summary}".strip()
+    from_article = bool(req.source.strip()) and req.kind in FROM_ARTICLE
+    prompt = (p[f"{req.kind}_article"].format(article=req.source, bite=bite, language=language.name)
+              if from_article else p[req.kind].format(bite=bite, language=language.name))
     messages = [{"role": "system", "content": p["system"].format(language=language.name)},
-                {"role": "user", "content": p[req.kind].format(bite=bite, language=language.name)}]
+                {"role": "user", "content": prompt}]
+    checked_against = f"{req.source}\n{bite}" if from_article else bite
     schema = _schema(req.kind)
     completions: list[Completion] = []
-    attempts, left = 0, s.settings.retries.invalid_output
+    attempts, left, fix_left = 0, s.settings.retries.invalid_output, 1
+    best = None                     # (figures not in the source, fields): the fewest wins
     while True:
         attempts += 1
         if attempts > 1:
             (on_event or (lambda k, d: None))("reset", {"Attempt": attempts, "Reason": "invalid_output"})
-        completion = s.client.complete(messages, schema=schema, cancel=cancel)
+        try:
+            completion = s.client.complete(messages, schema=schema, cancel=cancel)
+        except LlmError as e:
+            if best is None or e.code == "cancelled" or (cancel is not None and cancel.is_set()):
+                raise
+            break                   # the model gone during the figures' retry: keep the first card
         completions.append(completion)
         try:
             out = json.loads(completion.text)
             if not isinstance(out, dict):
                 raise CardOutputError("not a JSON object")
             fields = shape(req.kind, out)
-            break
         except (ValueError, CardOutputError) as e:
+            if best is not None:
+                break               # the figures' retry came back unusable: keep the first card
             if left > 0:
                 left -= 1
                 continue
             raise SummaryFailed("invalid_output", f"the model's card could not be used ({e})") from None
+        added = numbers_not_in_source(_texts(fields), checked_against)
+        if best is None or len(added) < len(best[0]):
+            best = (added, fields)
+        if added and fix_left > 0:
+            # "67%" for the article's "two-thirds": asked once more, with the figures named.
+            fix_left -= 1
+            messages = [*messages, {"role": "assistant", "content": completion.text},
+                        {"role": "user", "content": p["number_fix"].format(numbers=", ".join(added))}]
+            continue
+        break
+    added, fields = best
     warnings = []
-    added = numbers_not_in_source(_texts(fields), bite)
     if added:
         warnings.append({"Code": "number_not_in_source", "Values": added})
     if sides_alike(fields.get("Comparison")):

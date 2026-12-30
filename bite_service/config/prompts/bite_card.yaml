@@ -1,14 +1,18 @@
 # The prompts for a Bite card's extra pieces (app/bite_card.py, POST /v1/bite/card): the tag,
-# the callout, the comparison and the steps. Written from the FINISHED Bite, never the article.
+# the callout, the comparison and the steps. Written from the FINISHED Bite, never the article -
+# except for the Format comparison / steps of a new Bite (app/card_formats.py), whose block is
+# written from the article itself (`steps_article`, `comparison_article`).
 # Separate from bite_summary.yaml so a change here does not change the summary prompt's version.
 #
 # `version` is returned with every card (Data.Result.PromptVersion). BUMP IT ON EVERY EDIT.
-# Placeholders: {language} (the Bite's language), {bite} (its title and text). Literal braces: {{ }}.
+# Placeholders: {language} (the Bite's language), {bite} (its title and text); {article} (the
+# article as the summary saw it, already inside <article> tags) in the *_article prompts;
+# {numbers} in number_fix; {takeaway} in takeaway_short. Literal braces: {{ }}.
 
-version: bite-card-v3
+version: bite-card-v4
 
 system: |-
-  You prepare the card of a BONC Bite, a short business news summary. Use only what the Bite says: never invent a fact, a name or a figure, and copy figures exactly. Write in {language}, in plain words, without hashtags or emoji. Answer only with the JSON asked for.
+  You prepare the card of a BONC Bite, a short business news summary. Use only what you are given, the Bite or its article: never invent a fact, a name or a figure, and copy figures exactly as written. Write in {language}, in plain words, without hashtags or emoji. Answer only with the JSON asked for.
 
 extras: |-
   <bite>
@@ -37,3 +41,43 @@ steps: |-
   Show this Bite as 2 to 4 numbered steps, in order, using only the Bite:
   - "steps": each with a "title" of at most 5 words and a "text" of at most 12 words.
   - "takeaway": the one thing to remember, in at most 10 words.
+
+# Format steps (app/card_formats.py): the article's OWN steps, in its order. From the Bite alone the
+# 2B model wrote topics, not steps ("Efficiency Gains", 31 Dec), and once "67%" for "two-thirds".
+steps_article: |-
+  {article}
+  <bite>
+  {bite}
+  </bite>
+  Show the steps this article describes as 2 to 4 numbered steps, in the article's own order. When the article says "First", "Then", "Next", "After that" or "Finally", each of those is one step, in that order.
+  Each step is something someone does, as the article says it: never a topic, a heading or a result.
+  Only when the article describes no steps in order, use the main actions in the Bite, in order.
+  Copy names and figures exactly as the article writes them: never turn words like "two-thirds" or "half" into numbers or percentages.
+  - "steps": each with a "title" of at most 5 words that starts with the action, and a "text" of at most 12 words.
+  - "takeaway": the one thing to remember, in at most 10 words.
+
+# Format comparison (app/card_formats.py): the before and after, from the article itself.
+comparison_article: |-
+  {article}
+  <bite>
+  {bite}
+  </bite>
+  Show what this article says changed, as a before-and-after comparison: the old way on the left, the new way on the right. Use only facts from the article, with its own names and figures, copied exactly as written: never turn words like "two-thirds" or "half" into numbers or percentages.
+  - "left_label": the old way in 1 to 3 words, like "Before" or "Old process".
+  - "right_label": the new way in 1 to 3 words, like "After" or "New process".
+  - "left": 2 or 3 short phrases about the old way. Phrases, not sentences: at most 6 words each.
+  - "right": as many short phrases about the new way, at most 6 words each. Phrase 1 on the right is what replaced phrase 1 on the left.
+  - "shift": the main change in at most 8 words.
+
+# Sent once when the card has a figure its source does not have (app/bite_card.write_card).
+number_fix: |-
+  These figures are not in the text in that form: {numbers}. Write every figure exactly as the text writes it, in words when the text uses words, or leave it out. Answer with the whole JSON again.
+
+# The takeaway of Format comparison / steps when the Bite's came out longer than its callout holds
+# (120 characters): said again, short and whole, instead of being cut with "…".
+takeaway_short: |-
+  <takeaway>
+  {takeaway}
+  </takeaway>
+  Say this takeaway again as ONE complete sentence of at most 15 words, with the same meaning, and its names and figures exactly as written.
+  - "takeaway": that sentence.

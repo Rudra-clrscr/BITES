@@ -145,6 +145,7 @@ class Prompts:
     include_facts: str = ""  # Advanced Bite: the facts the author asked to have in it
     language_restart: str = ""  # the fresh attempt when a Bite is not in its article's language
     own_headline: str = ""      # the author wrote the title: the model writes no headline
+    card_takeaway: str = ""     # Format comparison / steps: a takeaway short enough for its callout
     terms_translate: str = ""   # key terms into other languages, for suggested hashtags
     translate_system: str = ""  # translation of a Bite on request (POST /v1/bite/translate)
     translate: str = ""
@@ -174,6 +175,7 @@ class Prompts:
                    advanced=raw["advanced"], facts_fix=raw["facts_fix"],
                    include_facts=raw["include_facts"],
                    language_restart=raw["language_restart"], own_headline=raw["own_headline"],
+                   card_takeaway=str(raw.get("card_takeaway") or ""),
                    terms_translate=raw["terms_translate"],
                    translate_system=raw["translate_system"], translate=raw["translate"],
                    translate_fix=raw["translate_fix"],
