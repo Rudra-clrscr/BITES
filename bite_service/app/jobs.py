@@ -17,6 +17,7 @@ dropped SSE connection resumes with Last-Event-ID and misses nothing.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import threading
 import time
@@ -89,7 +90,8 @@ def _key(a: Article | TranslateRequest) -> str | None:
         text = hashlib.sha1(f"{a.headline}\n{a.summary}".encode()).hexdigest()[:12]
         return f"card:{a.kind}:{a.source_type}:{a.content_id}:{text}"
     if isinstance(a, TranslateRequest):
-        text = hashlib.sha1(f"{a.headline}\n{a.summary}\n{' '.join(a.hashtags)}".encode()).hexdigest()[:12]
+        card = json.dumps(a.layout, sort_keys=True, ensure_ascii=False) if a.layout else ""
+        text = hashlib.sha1(f"{a.headline}\n{a.summary}\n{' '.join(a.hashtags)}\n{card}".encode()).hexdigest()[:12]
         return f"translate:{a.source_type}:{a.content_id}:{a.target}:{text}"
     key = f"{a.source_type}:{a.content_id}:{a.format}" + (":advanced" if a.advanced else "")
     if a.format in CARD_FORMATS:   # the ticks change the Bite

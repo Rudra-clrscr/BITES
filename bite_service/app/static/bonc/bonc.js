@@ -2412,8 +2412,9 @@ async function translateStoryBite(b) {
   storyTranslations[b.id] = { translating: true };
   renderStoryKeepTimer();
   try {
-    const t = await translateBite({ headline: b.headline, summary: b.summary, hashtags: b.hashtags || [], target, source: b.language });
+    const t = await translateBite({ headline: b.headline, summary: b.summary, hashtags: b.hashtags || [], target, source: b.language, layout: b.layout });
     storyTranslations[b.id] = { headline: t.Headline, summary: t.Summary, hashtags: t.Hashtags && t.Hashtags.length ? t.Hashtags : b.hashtags,
+                                layout: t.Layout ? { ...b.layout, ...t.Layout } : b.layout,
                                 language: t.Language, languageName: t.LanguageName,
                                 translatedFrom: b.languageName || t.SourceLanguageName || "the original" };
   } catch (e) {
@@ -3119,11 +3120,16 @@ function langOptionsHTML(selected, { blank = "", exclude = null, extra = null } 
 }
 
 // A finished Bite translated by the service (POST /v1/bite/translate), waiting for the result.
-async function translateBite({ headline, summary, hashtags, target, source }) {
+// With a layout that has words (tag, callout, comparison, steps), those are translated too, in
+// the same call, and come back in Result.Layout.
+async function translateBite({ headline, summary, hashtags, target, source, layout }) {
+  const lay = layout ? layoutForSave(layout) : null;
+  const words = lay && (lay.Tag || lay.Callout || lay.Comparison || lay.Steps);
   const r = await fetch("/v1/bite/translate", {
     method: "POST", headers: headers(true),
     body: JSON.stringify({ Headline: headline, Summary: summary, Hashtags: hashtags || [], TargetLanguage: target,
-                           SourceLanguage: langByCode(source) ? source : undefined, Wait: true }),
+                           SourceLanguage: langByCode(source) ? source : undefined,
+                           Layout: words ? lay : undefined, Wait: true }),
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.Success) throw new Error((d.Data && d.Data.message) || d.Message || `HTTP ${r.status}`);
@@ -3191,8 +3197,10 @@ async function cbTranslateCurrent() {
   btn.disabled = true; btn.textContent = "Translating…";
   cbSetStatus("cbTranslateStatus", `🌐 Translating your Bite into <b>${esc(langLabel(lang))}</b>… this takes about a minute on the server.`, "");
   try {
-    const t = await translateBite({ headline, summary: body, hashtags: tags, target, source: cbState.language && cbState.language.code });
-    cbState.untranslated = cbState.untranslated || { headline: $("cbTitle2").value, summary: $("cbSummary2").value, language: { ...cbState.language } };
+    const t = await translateBite({ headline, summary: body, hashtags: tags, target, source: cbState.language && cbState.language.code, layout: cbState.layout });
+    cbState.untranslated = cbState.untranslated || { headline: $("cbTitle2").value, summary: $("cbSummary2").value, language: { ...cbState.language },
+                                                     layout: JSON.parse(JSON.stringify(cbState.layout || null)) };
+    if (t.Layout) { cbState.layout = { ...cbState.layout, ...t.Layout }; cbRenderLayoutPick(); }
     $("cbTitle2").value = t.Headline || headline;
     $("cbSummary2").value = t.Hashtags && t.Hashtags.length ? `${t.Summary}\n\n${t.Hashtags.join(" ")}` : t.Summary;
     cbSetLanguage(t.Language, t.LanguageName);
@@ -3212,6 +3220,7 @@ function cbUndoTranslation() {
   if (!u) return;
   $("cbTitle2").value = u.headline; $("cbSummary2").value = u.summary;
   cbSetLanguage(u.language.code, u.language.name);
+  if (u.layout) { cbState.layout = u.layout; cbRenderLayoutPick(); }
   cbState.untranslated = null;
   $("cbUndoTranslateBtn").hidden = true;
   cbSetStatus("cbTranslateStatus", "", "");

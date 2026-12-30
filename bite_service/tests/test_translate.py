@@ -71,6 +71,8 @@ def test_a_short_article_gets_its_language_from_the_tags_call():
     ("Intro.\n• a\n• b", "brief_highlights", {"intro": "Intro.", "points": ["a", "b"]}),
     ("• a\n• b\nSo what.", "highlights_takeaway", {"points": ["a", "b"], "takeaway": "So what."}),
     ("• a\nmiddle\n• b", "brief", {"summary": "• a\nmiddle\n• b"}),
+    ("Intro.\n• a\n• b\nSo what.", "brief_highlights_takeaway",
+     {"intro": "Intro.", "points": ["a", "b"], "takeaway": "So what."}),
 ])
 def test_structure(text, fmt, fields):
     assert structure(text) == (fmt, fields)
@@ -162,6 +164,91 @@ def test_translate_supports_new_languages(target, headline, points, script):
     r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target=target))
     assert r.Language == target and r.Script == script and r.Warnings == []
     assert r.Summary.count("•") == 3
+
+
+STEPS_LAYOUT = {"Image": "top", "KeyPoints": "end", "Style": "steps", "Tag": "Playbook",
+                "Callout": {"Label": "Takeaway", "Text": "120 people from March 2026"}, "Comparison": None,
+                "Steps": [{"Title": "Open the plant", "Text": "Pune, March 2026"}, {"Title": "Hire", "Text": ""}],
+                "BlockPosition": "end"}
+HINDI_CARD = {"tag": "प्लेबुक", "callout": "मार्च 2026 से 120 लोग",
+              "steps": [{"title": "प्लांट खोलें", "text": "पुणे, मार्च 2026"}, {"title": "भर्ती करें", "text": ""}]}
+
+
+def test_the_cards_words_are_translated_in_the_same_call():
+    s, client = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **HINDI_CARD})])
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                      layout=STEPS_LAYOUT))
+    assert len(client.calls) == 1
+    props = client.schemas[0]["properties"]
+    assert props["steps"]["minItems"] == props["steps"]["maxItems"] == 2
+    assert props["steps"]["items"]["required"] == ["title", "text"]      # a step is one object
+    assert "callout_label" not in props            # "Takeaway" is a key the apps know: kept
+    assert r.Layout["Tag"] == "प्लेबुक" and r.Layout["Callout"] == {"Label": "Takeaway", "Text": "मार्च 2026 से 120 लोग"}
+    assert r.Layout["Steps"] == [{"Title": "प्लांट खोलें", "Text": "पुणे, मार्च 2026"}, {"Title": "भर्ती करें", "Text": ""}]
+    # positions and style untouched; the figures checked across the card too
+    assert (r.Layout["Style"], r.Layout["KeyPoints"], r.Layout["BlockPosition"]) == ("steps", "end", "end")
+    assert r.Warnings == []
+
+
+def test_a_comparison_and_an_authors_own_label_are_translated():
+    lay = {"Image": "top", "KeyPoints": "end", "Style": "comparison", "Tag": None,
+           "Callout": {"Label": "Our view", "Text": "Faster"}, "Steps": None, "BlockPosition": "end",
+           "Comparison": {"Left": {"Label": "Before", "Items": ["One plant", "60 people"]},
+                          "Right": {"Label": "Now", "Items": ["Two plants", "120 people"]}}}
+    answer = {"headline": "पुणे में प्लांट", "points": HINDI_POINTS, "callout_label": "हमारी राय", "callout": "तेज़",
+              "left_label": "पहले", "left": ["एक प्लांट", "60 लोग"], "right_label": "अब", "right": ["दो प्लांट", "120 लोग"]}
+    s, client = summarizer([json.dumps(answer)])
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi", layout=lay))
+    assert r.Layout["Callout"] == {"Label": "हमारी राय", "Text": "तेज़"}
+    assert r.Layout["Comparison"] == {"Left": {"Label": "पहले", "Items": ["एक प्लांट", "60 लोग"]},
+                                      "Right": {"Label": "अब", "Items": ["दो प्लांट", "120 लोग"]}}
+    assert "60" not in [v for w in r.Warnings for v in w["Values"]]
+
+
+def test_letters_of_a_third_script_in_the_card_are_asked_again():
+    korean = {**HINDI_CARD, "steps": [{"title": "प्लांट खोलें", "text": "सबसे 어둡े अयल"}, {"title": "भर्ती करें", "text": ""}]}
+    s, client = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **korean}),
+                            json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **HINDI_CARD})])
+    s.settings.retries.language = 1
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                      layout=STEPS_LAYOUT))
+    assert r.Attempts == 2 and "IMPORTANT" in client.calls[1][-1]["content"]
+    assert r.Layout["Steps"][0]["Text"] == "पुणे, मार्च 2026" and r.Warnings == []
+    # still there after the retry: kept, with a warning
+    s, _ = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **korean})] * 2)
+    s.settings.retries.language = 1
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                      layout=STEPS_LAYOUT))
+    assert {"Code": "script_mismatch", "Values": ["devanagari", "hangul"]} in r.Warnings
+    # Vietnamese letters are Latin, but not a name
+    viet = {**HINDI_CARD, "steps": [{"title": "प्लांट खोलें", "text": "सबसे tối अयाल"}, {"title": "भर्ती करें", "text": ""}]}
+    s, _ = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **viet})])
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                      layout=STEPS_LAYOUT))
+    assert {"Code": "script_mismatch", "Values": ["devanagari", "latin"]} in r.Warnings
+
+
+def test_a_piece_the_model_left_out_keeps_its_words_and_no_layout_is_none():
+    s, _ = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, "tag": "",
+                                   "callout": "मार्च 2026 से 120 लोग", "steps": [{"title": "", "text": "x"}]})])
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                      layout=STEPS_LAYOUT))
+    assert r.Layout["Tag"] == "Playbook" and r.Layout["Steps"][0]["Title"] == "Open the plant"
+    s, client = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS})])
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi"))
+    assert r.Layout is None and "tag" not in client.schemas[0]["properties"]
+
+
+def test_translate_endpoint_takes_the_layout_and_checks_it():
+    app, _ = make_app([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **HINDI_CARD})])
+    c = app.test_client()
+    bad = c.post("/v1/bite/translate", json={"Summary": BITE, "TargetLanguage": "hi", "Layout": {"Image": "nowhere"}})
+    assert bad.status_code == 400 and bad.get_json()["Data"]["field"] == "Layout"
+    r = c.post("/v1/bite/translate", json={"Headline": "GreenPack opens in Pune", "Summary": BITE,
+                                            "TargetLanguage": "hi", "Layout": STEPS_LAYOUT, "Wait": True})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["Data"]["Result"]["Layout"]["Steps"][0]["Title"] == "प्लांट खोलें"
+    app.extensions["bite"].queue.stop()
 
 
 def test_translate_endpoint_waits_for_the_translation():

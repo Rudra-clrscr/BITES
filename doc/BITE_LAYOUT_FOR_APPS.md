@@ -183,6 +183,18 @@ POST /v1/bite/draft
 - **If the block can't be written,** the Bite still comes back as a standard card, with a
   `card_not_written` warning.
 
+**Translating a Bite with its card.** Send the Bite's `Layout` with `POST /v1/bite/translate`
+(next to `Headline`, `Summary` and `Hashtags`). The tag, the callout's text, the comparison's
+labels and points, and the steps are translated in the same call, and `Result.Layout` is that
+layout with the translated words. Show it with the translated Bite, and send it with the save if
+the author keeps the translation.
+
+- The positions (`Image`, `KeyPoints`, `BlockPosition`) and `Style` stay as sent.
+- The callout's `Label` stays as sent when it's one the apps know (`Key metric`, `Highlight`,
+  `Takeaway`, `Key shift`, `Protocol`): it's a key (a `Takeaway` goes with the key points), so show
+  it in the app's own words for the reader's language. An author's own label is translated.
+- A piece the AI leaves out keeps its original words, and every piece keeps the lengths above.
+
 ## 6. The theme (one card for every Bite)
 
 | Token | Value |

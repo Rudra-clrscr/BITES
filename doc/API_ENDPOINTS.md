@@ -163,6 +163,7 @@ from `GET /v1/bite/languages`.
 | `Summary` | **yes** | The Bite as it is now, at most 750 characters. |
 | `TargetLanguage` | **yes** | A `Code` from `/v1/bite/languages`, such as `hi` or `ta`. `hi-Latn` is Hinglish. |
 | `Headline`, `Hashtags` | no | Translated too. Up to 5 hashtags. |
+| `Layout` | no | The Bite's `Layout`. Its words (tag, callout, comparison, steps) are translated in the same call and come back in `Result.Layout`. Positions, `Style` and the callout's `Label` stay as sent. |
 | `SourceLanguage` | no | The Bite's `Language`, if it is stored. Detected otherwise. |
 | `ContentId`, `SourceType` | no | A repeated request for the same Bite and language returns the running job. |
 | `Wait` | no | Works the same as for Bites: `true` returns **200** with the result; `false` returns **202** and the job, followed with `GET /v1/bite/translate/{id}/stream` (its `StreamUrl`). |
@@ -171,7 +172,9 @@ from `GET /v1/bite/languages`.
 - `Headline`, `Summary` and `Hashtags`, in the target language.
 - `Language` and `LanguageName`: the target.
 - `SourceLanguage` and `SourceLanguageName`.
-- `Warnings`, for example `number_left_out` or `number_not_in_source`.
+- `Warnings`, for example `number_left_out` or `number_not_in_source`. The card's figures are checked too.
+- `Layout`: the `Layout` you sent, with its words translated; `null` if you sent none. Show it with
+  the translated Bite, and send it with the save if the author keeps the translation.
 
 The job's `Data.Kind` is `"translate"`. It shares the queue with Bite jobs, because there is
 one model. Follow it under its own name:
