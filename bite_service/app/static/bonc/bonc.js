@@ -845,6 +845,12 @@ function splitSummary(summary) {
 // callout box at the end, and with Style comparison / steps a block in the key points' place.
 const CALLOUT_LABELS = ["Key metric", "Highlight", "Takeaway", "Key shift", "Protocol"];
 function cardTagHTML(lay) { return lay && lay.Tag ? `<span class="ctag">⚡ ${esc(lay.Tag)}</span>` : ""; }
+// A Takeaway callout goes with the key points (the box or the comparison / steps block): right
+// under them, wherever the author puts them. Any other callout closes the card.
+function calloutWithPoints(lay, hasPoints) {
+  const c = lay && lay.Callout;
+  return !!(hasPoints && c && String(c.Text || "").trim() && String(c.Label || "").trim().toLowerCase() === "takeaway");
+}
 function cardCalloutHTML(lay) {
   const c = lay && lay.Callout;
   return c && String(c.Text || "").trim()
@@ -1016,6 +1022,8 @@ function cardHTML(d) {
   const kpBox = block ? `<div class="ckp-block ckp-${kpAt}">${block}</div>`
     : boxed ? `<div class="cbp-keypoints ckp ckp-${kpPos}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${
     boxed.points.map((k) => `<li>${markNumbers(k, d.flagged)}</li>`).join("")}</ul></div>` : "";
+  const tkWith = calloutWithPoints(lay, !!kpBox);
+  const kpUnit = kpBox + (tkWith ? cardCalloutHTML(lay) : "");
   const bars = d.total ? `<div class="bars ${d.isPaused ? "paused" : ""}">${Array.from({ length: d.total }, (_, i) =>
     `<i class="${i < d.index ? "done" : i === d.index ? "now" : ""}" ${i === d.index ? `style="--dur:${d.readTime}s"` : ""}></i>`).join("")}</div>` : "";
   
@@ -1063,12 +1071,12 @@ function cardHTML(d) {
       <div><div class="n">${esc(d.authorName)}</div><div class="r">${esc(d.authorRole ? d.authorRole + " · " : "")}${esc(ago(d.createdAt || Date.now()))}${d.location ? ` · 📍 ${esc(d.location)}` : ""}${d.languageName ? ` · 🌐 ${esc(d.languageName)}` : ""}</div></div>
     </div>
     ${!lay && Array.isArray(d.keyPoints) && d.keyPoints.length ? `<div class="cbp-keypoints" style="margin-bottom:10px"><div class="cbp-keypoints-lbl">Key points</div><ul>${d.keyPoints.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-    ${kpAt === "start" ? kpBox : ""}
+    ${kpAt === "start" ? kpUnit : ""}
     ${midImage}
-    ${kpAt === "middle" ? kpBox : ""}
+    ${kpAt === "middle" ? kpUnit : ""}
     <div class="cbody bsum${(boxed || block) && !bodyText ? " empty" : ""}">${body}</div>
-    ${kpAt === "end" ? kpBox : ""}
-    ${cardCalloutHTML(lay)}
+    ${kpAt === "end" ? kpUnit : ""}
+    ${tkWith ? "" : cardCalloutHTML(lay)}
     ${tagTail}
     ${hashtagsHTML(d.hashtags)}
     ${d.isStory && d.summary ? (d.translatedFrom
@@ -3684,6 +3692,8 @@ function cbOpenPreviewModal() {
   const cbBlock = cardBlockHTML(lay);
   const blockAt = cbBlock ? (lay.KeyPoints === "end" || lay.KeyPoints === "middle" ? lay.KeyPoints : "start") : null;
   const kpBox = cbBlock ? `<div class="ckp-block">${cbBlock}</div>` : inBox ? `<div class="cbp-keypoints ckp ckp-${lay.KeyPoints}"><div class="cbp-keypoints-lbl">Key takeaways</div><ul>${points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : "";
+  const tkWith = calloutWithPoints(lay, !!kpBox);
+  const kpUnit = kpBox + (tkWith ? cardCalloutHTML(lay) : "");
   const photo = cbState.photo ? `<div class="cimg-mid cbp-photo"><img src="${esc(cbState.photo)}" alt=""></div>` : "";
 
   const screen = $("cbPreviewScreen");
@@ -3710,12 +3720,12 @@ function cbOpenPreviewModal() {
           <small>${esc(S.me.role || "BONC Member")} · just now${location ? ` · 📍 ${esc(location)}` : ""}</small>
         </div>
       </div>
-      ${(blockAt || lay.KeyPoints) === "start" ? kpBox : ""}
+      ${(blockAt || lay.KeyPoints) === "start" ? kpUnit : ""}
       ${lay.Image === "middle" ? photo : ""}
-      ${(blockAt || lay.KeyPoints) === "middle" ? kpBox : ""}
+      ${(blockAt || lay.KeyPoints) === "middle" ? kpUnit : ""}
       <div class="cbp-summary">${cbHighlightTags(bodyText)}</div>
-      ${(blockAt || lay.KeyPoints) === "end" ? kpBox : ""}
-      ${cardCalloutHTML(lay)}
+      ${(blockAt || lay.KeyPoints) === "end" ? kpUnit : ""}
+      ${tkWith ? "" : cardCalloutHTML(lay)}
       ${tagsHtml}
       <div class="cbp-readtime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${rSec} sec read</div>
     </div>

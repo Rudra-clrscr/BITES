@@ -12,7 +12,8 @@ takeaway). One job, two model calls, in this order:
 
 On the card they come in the order picked: the brief, then the block, then the takeaway. So the
 answer's Layout has Style and the block, KeyPoints "end" (the block after the text, and the
-text is the brief), and the takeaway as the "Takeaway" callout, which closes the card. The
+text is the brief), and the takeaway as the "Takeaway" callout, drawn right under the block and
+moving with it (a Takeaway callout goes with the key points; any other closes the card). The
 takeaway leaves the Summary, as the callout says it; the intro and the points stay, so a reader
 that knows no Layout still has the whole Bite. The author can move the block afterwards like
 any key points, and edit every piece.

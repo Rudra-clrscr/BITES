@@ -1050,3 +1050,6 @@ details[open] .advanced-chevron { transform: rotate(180deg); }
   .wb-body { grid-template-columns: 1fr; }
   .cbw-preview { position: static; min-height: 0; }
 }
+
+/* A Takeaway callout under the key points / block, moving with them */
+.ckp-block + .ccallout, .ckp + .ccallout { margin: 8px 0 12px; }

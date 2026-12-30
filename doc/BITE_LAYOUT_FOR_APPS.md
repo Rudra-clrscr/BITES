@@ -119,7 +119,7 @@ Base URLs: `https://boncaistageapi.boncnetwork.com/svm/bites` (staging) and
 | Field | What the card shows | Where |
 |---|---|---|
 | `Tag` | A cyan chip, upper case: "⚡ MARKET PULSE". At most 30 characters. | Right above the title |
-| `Callout` | A box: the `Label` in cyan upper case with a colon ("KEY METRIC:"), then the `Text`. Labels: Key metric, Highlight, Takeaway, Key shift, Protocol, or the author's own. | At the end of the card, after the text and any box at the end |
+| `Callout` | A box: the `Label` in cyan upper case with a colon ("KEY METRIC:"), then the `Text`. Labels: Key metric, Highlight, Takeaway, Key shift, Protocol, or the author's own. | At the end of the card, after the text and any box at the end. A **Takeaway** callout instead goes with the key points: right under the Key takeaways box or the comparison / steps block, wherever `KeyPoints` puts them (with no box, at the end) |
 | `Style: "comparison"` + `Comparison` | Two columns: `Left` (the old way, amber border) and `Right` (the new way, cyan border). Each has an upper-case `Label` and 1 to 4 `Items` as bullets. | In the key points' place |
 | `Style: "steps"` + `Steps` | Numbered boxes "01", "02"... each with a bold `Title` and a smaller `Text`. 2 to 5 steps. | In the key points' place |
 
@@ -166,7 +166,8 @@ POST /v1/bite/draft
   few seconds more). The stream sends a `card` event between the two.
 - **The card is in the order picked:** the brief, then the block, then the takeaway.
   `BitePost.Layout` comes back ready, with `Style`, the block, `KeyPoints: "end"` (so the block
-  comes after the brief), and the takeaway as the `Takeaway` callout, which closes the card.
+  comes after the brief), and the takeaway as the `Takeaway` callout, right under the block. When
+  the author moves the block, the takeaway moves with it.
 - **The `Summary`** keeps the intro and the bullet points, but not the takeaway (the callout says
   it). A reader that ignores `Layout` still gets the whole Bite.
 - **Ticks:** with no ticks, the card is the block alone. They are ignored for the other formats.
