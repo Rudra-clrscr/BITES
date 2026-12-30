@@ -7,8 +7,13 @@ picker of 30 Dec 2026), not added to it afterwards.
 Two ticks go with them: AddBrief (an intro of 1-2 sentences) and AddTakeaway (a closing
 takeaway). One job, two model calls, in this order:
 
-  1. the Bite, in the base format the ticks give (BASE): its points carry the article's facts;
-  2. the block, written from that Bite by app/bite_card.py, as POST /v1/bite/card does.
+  1. the Bite, in the base format the ticks give (BASE): its points carry the article's facts,
+     and its takeaway is asked for in one short sentence (the callout holds 120 characters);
+  2. the block, by app/bite_card.py, written from the ARTICLE with the Bite beside it: the steps
+     are the article's own, in its order ("First... Then..."), not the Bite's topics (31 Dec).
+
+A takeaway still too long for the callout is said again in one short sentence (a third, short
+call), never cut in the middle with "…".
 
 On the card they come in the order picked: the brief, then the block, then the takeaway. So the
 answer's Layout has Style and the block at BlockPosition "end" (after the text, which is the
@@ -28,10 +33,11 @@ import re
 import threading
 from dataclasses import replace
 
-from app.bite_card import CALLOUT_MAX, CardRequest, clip, write_card
+from app.bite_card import CALLOUT_MAX, CardRequest, clip, short_takeaway, write_card
 from app.bite_layout import full, suggest
 from app.formats import BULLET
 from app.llm import LlmError
+from app.prepare import prepare
 from app.summarizer import Article, BiteResult, Summarizer, SummaryFailed
 from app.textlen import read_time_sec
 
@@ -62,11 +68,14 @@ def split_takeaway(summary: str) -> tuple[str, str]:
     return "\n".join(lines[:last + 1]), " ".join(line.strip() for line in lines[last + 1:] if line.strip())
 
 
-def callout_text(takeaway: str) -> str:
-    """The takeaway as a callout line: whole when it fits, else its first sentence, else cut."""
+def callout_text(takeaway: str, shorten=None) -> str:
+    """The takeaway as a callout line: whole when it fits, else its first sentence, else what
+    `shorten` (the model) says in one shorter sentence, and only when that fails, cut."""
     takeaway = " ".join(takeaway.split())
-    if len(takeaway) > CALLOUT_MAX:
+    if len(clip(takeaway, 10_000)) > CALLOUT_MAX:
         takeaway = _SENTENCE_END.split(takeaway, maxsplit=1)[0]
+    if len(clip(takeaway, 10_000)) > CALLOUT_MAX and shorten is not None:
+        takeaway = shorten(takeaway) or takeaway
     return clip(takeaway, CALLOUT_MAX)
 
 
@@ -77,9 +86,12 @@ def write_card_format(s: Summarizer, article: Article, on_event=None,
                        on_event=on_event, cancel=cancel)
     image = suggest(bite.Summary)["Image"]
     emit("card", {"Kind": article.format})
+    # The article as the summary saw it (same budget): the block is written from it.
+    source = prepare(article.title, article.body, s.settings.input, article.body_format).prompt_text
     try:
         card = write_card(s, CardRequest(headline=bite.Headline, summary=bite.Summary, kind=article.format,
-                                         source_type=article.source_type, content_id=article.content_id),
+                                         source_type=article.source_type, content_id=article.content_id,
+                                         source=source),
                           on_event=None, cancel=cancel)
     except (SummaryFailed, LlmError) as e:
         if e.code == "cancelled" or (cancel is not None and cancel.is_set()):
@@ -90,7 +102,8 @@ def write_card_format(s: Summarizer, article: Article, on_event=None,
     summary, takeaway = split_takeaway(bite.Summary) if article.add_takeaway else (bite.Summary, "")
     callout = None
     if article.add_takeaway:
-        text = callout_text(takeaway) if takeaway else ((card.Callout or {}).get("Text") or "")
+        text = (callout_text(takeaway, lambda t: short_takeaway(s, t, cancel)) if takeaway
+                else ((card.Callout or {}).get("Text") or ""))
         callout = {"Label": "Takeaway", "Text": text} if text else None
     layout = full({"Image": image, "KeyPoints": "end", "BlockPosition": "end", "Style": article.format, "Callout": callout,
                    "Comparison": card.Comparison, "Steps": card.Steps})

@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v19
+version: bite-summary-v20
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -140,6 +140,11 @@ language_restart: |-
 # and the model is told not to write one.
 own_headline: |-
   The Bite's headline is the article's title, already written by the author: do not write a headline.
+
+# Format comparison / steps with AddTakeaway (app/card_formats.py): the takeaway goes on the card
+# as the Takeaway callout, which holds 120 characters. Follows the format's instruction.
+card_takeaway: |-
+  The takeaway goes on the card in a small box: write it as ONE short, complete sentence of at most 15 words, under 100 characters.
 
 # Sent as a follow-up turn when the summary came back over the hard limit. The model sees its
 # own previous answer above this.

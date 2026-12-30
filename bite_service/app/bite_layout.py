@@ -7,10 +7,10 @@ says where each piece goes:
     Image       top      above the title (the standard card)
                 middle   between the title and the text
                 hidden   not shown, even when the Bite has an ImageUrl
-    KeyPoints   start    a "Key takeaways" box right under the title (a TL;DR): with the image
-                         in the middle, the box is above the image (the app's "At the top")
-                middle   the box right under the image, before the text (the app's "In the
-                         middle"); with the image on top or hidden it is where start is
+    KeyPoints   start    a "Key takeaways" box at the very top of the card (a TL;DR), above
+                         the image, the tag and the title (the app's "At the top", 31 Dec)
+                middle   the box right before the text: under the image when it is in the
+                         middle, else under the title (the app's "In the middle")
                 end      the box after the text (a takeaway summary)
                 inline   no box: the bullet lines stay in the text where they are
                          (the design's "Hidden"; nothing the author wrote is ever dropped)

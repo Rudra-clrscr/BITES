@@ -22,8 +22,8 @@ The positions (`Image`, `KeyPoints`) are below. The card's pieces are in section
 | `Image` | `top` | The image above the title (today's card) |
 | | `middle` | The image between the title and the text |
 | | `hidden` | No image, even when the Bite has an `ImageUrl` |
-| `KeyPoints` | `start` | A "Key takeaways" box right under the title: above the image when the image is in the `middle` |
-| | `middle` | The box right under the image, before the text. With the image on `top` or `hidden`, where `start` is |
+| `KeyPoints` | `start` | A "Key takeaways" box at the very top of the card: above the image, the tag and the title |
+| | `middle` | The box right before the text: under the image when the image is in the `middle`, otherwise under the title |
 | | `end` | The box after the text |
 | | `inline` | No box: the bullet lines stay in the text where they are |
 
@@ -58,21 +58,20 @@ same object.
 |---|---|---|---|
 | Standard | `top` | `end` | image, title, text, key takeaways |
 | Title first | `middle` | `end` | title, image, text, key takeaways |
-| Key points first | `middle` | `start` | title, key takeaways, image, text |
+| Key points first | `middle` | `start` | key takeaways, title, image, text |
 | Text only | `hidden` | `inline` | title, text with its bullets |
 
-The other combinations are allowed too, for example `top` + `start`.
+The other combinations are allowed too, for example `top` + `start` (key takeaways, image, title, text).
 
 **The app's key points choice** (with the image between the title and the text, `Image: "middle"`):
 
 | App label | `KeyPoints` | Order on the card |
 |---|---|---|
-| At the top | `start` | title, key takeaways, image, text |
+| At the top | `start` | key takeaways, title, image, text |
 | In the middle | `middle` | title, image, key takeaways, text |
 | At the end | `end` | title, image, text, key takeaways |
 
-`middle` is saved once `db/bite_card.sql` has run on the database; before that it is saved as
-`start` and the save's `Layout` says `start`.
+`db/bite_card.sql` has run on Staging and Prod, so every value here saves as it is, `middle` too.
 
 ## 3. The calls
 
@@ -123,8 +122,9 @@ Base URLs: `https://boncaistageapi.boncnetwork.com/svm/bites` (staging) and
 | `Style: "comparison"` + `Comparison` | Two columns: `Left` (the old way, amber border) and `Right` (the new way, cyan border). Each has an upper-case `Label` and 1 to 4 `Items` as bullets. | Where `BlockPosition` says |
 | `Style: "steps"` + `Steps` | Numbered boxes "01", "02"... each with a bold `Title` and a smaller `Text`. 2 to 5 steps. | Where `BlockPosition` says |
 
-With `Style` comparison or steps, the block has its own place, **`BlockPosition`**: `start` (under
-the title), `middle` (under the image) or `end` (after the text). If it isn't sent, it takes the key
+With `Style` comparison or steps, the block has its own place, **`BlockPosition`**: `start` (at the
+very top of the card, above the image and the title, like the key points), `middle` (right before
+the text) or `end` (after the text). If it isn't sent, it takes the key
 points' place (`end` with `KeyPoints: "end"`, otherwise `start`); answers always carry it. When the
 block and the key points are in the same place, draw the block first. The Summary's `• ` lines are
 then **not** shown, because the block says them; the other lines of the Summary are the text as
@@ -164,8 +164,12 @@ POST /v1/bite/draft
 { "Body": "...", "Format": "comparison", "AddBrief": true, "AddTakeaway": true, "Wait": true }
 ```
 
-- **One job, two model calls:** the AI writes the Bite, then its comparison or steps from it (a
-  few seconds more). The stream sends a `card` event between the two.
+- **One job, two model calls:** the AI writes the Bite, then its comparison or steps from the
+  **article**, with the Bite beside it (some seconds more). So the steps are the article's own, in
+  its order ("First… Then… After that…"), and figures are copied as the article writes them
+  ("two-thirds" stays "two-thirds"). The stream sends a `card` event between the two.
+- **The takeaway is one short, complete sentence** that fits its callout (120 characters). If the
+  AI still writes a longer one, it is asked to say it again shorter, so it is not cut with "…".
 - **The card is in the order picked:** the brief, then the block, then the takeaway.
   `BitePost.Layout` comes back ready, with `Style`, the block, `KeyPoints: "end"` (so the block
   comes after the brief), `BlockPosition: "end"`, and the takeaway as the `Takeaway` callout, which

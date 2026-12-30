@@ -1954,7 +1954,7 @@ components:
           description: "`brief_highlights` (the default): 1-2 sentences, then points. `brief`: one paragraph (a short article is then used as it is). `highlights`: bullet points only. `highlights_takeaway`: points, then 1-2 closing sentences. `brief_highlights_takeaway`: an intro, points, then a takeaway.
 
 
-            **`comparison`, `steps`**: the Bite's key points as two sides (before | after) or as numbered steps. One job: the model writes the Bite, then its block from it (a few seconds more; the stream sends a `card` event between them). With `AddBrief` the card starts with an intro, with `AddTakeaway` it ends with a takeaway. `Result.Layout` (and `BitePost.Layout`) comes back with `Style` and the block, `KeyPoints: end` (the brief, then the block) `BlockPosition: end`, and the takeaway as the `Takeaway` callout (a key point: it goes where `KeyPoints` says), which then is not in the `Summary`. The `Summary` keeps the intro and the points. If the block can't be written, the Bite comes back as a standard card with a `card_not_written` warning."
+            **`comparison`, `steps`**: the Bite's key points as two sides (before | after) or as numbered steps. One job: the model writes the Bite, then its block from the article with the Bite beside it, so the steps are the article's own, in its order (some seconds more; the stream sends a `card` event between them). The takeaway is one short sentence that fits its callout. With `AddBrief` the card starts with an intro, with `AddTakeaway` it ends with a takeaway. `Result.Layout` (and `BitePost.Layout`) comes back with `Style` and the block, `KeyPoints: end` (the brief, then the block) `BlockPosition: end`, and the takeaway as the `Takeaway` callout (a key point: it goes where `KeyPoints` says), which then is not in the `Summary`. The `Summary` keeps the intro and the points. If the block can't be written, the Bite comes back as a standard card with a `card_not_written` warning."
         AddBrief:
           type: boolean
           default: false
@@ -2068,9 +2068,9 @@ components:
 
         - `Image`: `top` (above the title), `middle` (between the title and the text), `hidden`.
           With no `ImageUrl` there is no image wherever it says.
-        - `KeyPoints`: `start` (a "Key takeaways" box under the title: above the image when the
-          image is in the middle), `middle` (the box right under the image, before the text; where
-          `start` is when the image is on top or hidden), `end` (the box after the text), `inline`
+        - `KeyPoints`: `start` (a "Key takeaways" box at the very top of the card, above the
+          image, the tag and the title), `middle` (the box right before the text: under the image
+          when it is in the middle, else under the title), `end` (the box after the text), `inline`
           (no box: the bullets stay in the text where they are). The app's "At the top", "In the
           middle" and "At the end" are `start`, `middle` and `end` with `Image` `middle`.
 
@@ -2107,7 +2107,7 @@ components:
           type: string
           nullable: true
           enum: [start, middle, end]
-          description: "Where the comparison / steps block goes. Null with `Style` standard; not sent, the key points' place."
+          description: "Where the comparison / steps block goes: `start` (the very top of the card, above the image and the title), `middle` (right before the text), `end` (after the text). Null with `Style` standard; not sent, the key points' place."
       example:
         Image: top
         KeyPoints: start

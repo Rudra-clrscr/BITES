@@ -179,11 +179,14 @@ class Summarizer:
         return self.prompts.system.format(**self._placeholders())
 
     def format_prompt(self, fmt: Format, advanced: bool = False, include: list[str] | None = None,
-                      headline: bool = True) -> str:
+                      headline: bool = True, short_takeaway: bool = False) -> str:
         """The instruction that follows the article. It goes AFTER the article so system +
         article stay a shared, cached prefix across formats (see the prompt file).
-        `headline=False`: the author wrote the title, so the JSON asked for has no headline."""
+        `headline=False`: the author wrote the title, so the JSON asked for has no headline.
+        `short_takeaway`: Format comparison / steps, whose takeaway goes in a 120-character callout."""
         text = self.prompts.formats[fmt.id].format(**self._placeholders())
+        if short_takeaway and self.prompts.card_takeaway:
+            text += "\n\n" + self.prompts.card_takeaway.format(**self._placeholders())
         if advanced:
             text += "\n\n" + self.prompts.advanced.format(**self._placeholders())
         if include:
@@ -537,7 +540,7 @@ class Summarizer:
         ask_headline = not title
         messages = [{"role": "system", "content": self.system_prompt()},
                     {"role": "user", "content": f"{prep.prompt_text}\n\n"
-                                                f"{self.format_prompt(fmt, advanced, include, headline=ask_headline)}"}]
+                                                f"{self.format_prompt(fmt, advanced, include, headline=ask_headline, short_takeaway=article.add_takeaway)}"}]
         schema = fmt.schema(advanced=advanced, headline=ask_headline)
         extra = ({"max_tokens": self.settings.llm.max_tokens + self.settings.advanced.extra_output_tokens}
                  if advanced else {})
