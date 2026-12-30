@@ -757,17 +757,51 @@ function renderKeyTerms() {
 function hashtagsHTML(tags) {
   return tags && tags.length ? `<div class="btags">${tags.map((t) => `<span>${esc(t)}</span>`).join("")}</div>` : "";
 }
-// The four formats the summarizer offers (app/formats.py). `shape` draws the picker icon:
-// t = a line of text, p = a bullet point.
+// The formats the summarizer offers (app/formats.py, app/card_formats.py). `shape` draws the
+// picker icon: t = a line of text, p = a bullet point; "cmp" two columns, "stp" numbered steps.
+// Comparison and Steps are picked before the AI writes: it writes the Bite, then the block.
 const BITE_FORMATS = [
   { id: "brief", label: "Brief", hint: "One paragraph", shape: "ttt" },
   { id: "highlights", label: "Highlights", hint: "3–7 bullet points", shape: "pppp" },
   { id: "brief_highlights", label: "Brief + Highlights", hint: "Intro, then points", shape: "ttppp" },
   { id: "highlights_takeaway", label: "Highlights + Takeaway", hint: "Points, then a takeaway", shape: "ppptt" },
+  { id: "comparison", label: "Comparison", hint: "Before and after", shape: "cmp" },
+  { id: "steps", label: "Steps", hint: "Numbered steps", shape: "stp" },
 ];
+const CARD_FORMATS = ["comparison", "steps"];
+const isCardFormat = (id) => CARD_FORMATS.includes(id);
+// The two ticks of Comparison / Steps: the card is the brief, then the block, then the takeaway.
+function formatTicksHTML(st, attr) {
+  if (!st || !isCardFormat(st.format)) return "";
+  const tick = (k, label, hint, on) => `<label class="format-tick"><input type="checkbox" data-${attr}-tick="${k}" ${on ? "checked" : ""}>
+    <span><b>${label}</b><small>${hint}</small></span></label>`;
+  return tick("brief", "Add brief", "an intro before the block", st.addBrief)
+    + tick("takeaway", "Add takeaway", "a takeaway to close the card", st.addTakeaway);
+}
+function formatTicksPayload(st) {
+  return isCardFormat(st.format) ? { AddBrief: !!st.addBrief, AddTakeaway: !!st.addTakeaway } : {};
+}
+// A card format's answer comes with its card (Style + block): take all of it. Any other answer:
+// only the positions, and a block an earlier card format wrote goes.
+function layoutFromAnswer(st, sug) {
+  const styled = !!(sug && sug.Style && sug.Style !== "standard");
+  if (styled) { st.layout = { ...STANDARD_LAYOUT, ...sug }; st.layoutPicked = false; st.layoutFromFormat = true; return true; }
+  if (st.layoutFromFormat) {
+    st.layout = { ...(st.layout || STANDARD_LAYOUT), Style: "standard", Comparison: null, Steps: null, Callout: null };
+    st.layoutFromFormat = false;
+  }
+  const s = sug || STANDARD_LAYOUT;
+  if (!st.layoutPicked) st.layout = { ...(st.layout || {}), Image: s.Image, KeyPoints: s.KeyPoints };
+  return false;
+}
 const DEFAULT_BITE_FORMAT = "brief_highlights";
 const formatLabel = (id) => (BITE_FORMATS.find((f) => f.id === id) || BITE_FORMATS[0]).label;
 function formatIcon(shape) {
+  if (shape === "cmp") return `<svg viewBox="0 0 34 44" aria-hidden="true">${[4, 18].map((x) =>
+    `<rect x="${x}" y="8" width="12" height="28" rx="2" fill="none" stroke="#fff" stroke-width="1.4"/>${[15, 21, 27].map((y) =>
+      `<rect x="${x + 2.5}" y="${y}" width="7" height="1.5" rx=".75" fill="#fff"/>`).join("")}`).join("")}</svg>`;
+  if (shape === "stp") return `<svg viewBox="0 0 34 44" aria-hidden="true">${[11, 22, 33].map((y) =>
+    `<circle cx="8" cy="${y}" r="3.2" fill="none" stroke="#fff" stroke-width="1.4"/><rect x="14" y="${y - 0.75}" width="14" height="1.5" rx=".75" fill="#fff"/>`).join("")}</svg>`;
   const n = shape.length, top = 9, gap = Math.min(7, 28 / Math.max(1, n - 1));
   return `<svg viewBox="0 0 34 44" aria-hidden="true">${[...shape].map((k, i) => {
     const y = top + i * gap;
@@ -1032,7 +1066,7 @@ function cardHTML(d) {
     ${kpAt === "start" ? kpBox : ""}
     ${midImage}
     ${kpAt === "middle" ? kpBox : ""}
-    <div class="cbody bsum${boxed && !bodyText ? " empty" : ""}">${body}</div>
+    <div class="cbody bsum${(boxed || block) && !bodyText ? " empty" : ""}">${body}</div>
     ${kpAt === "end" ? kpBox : ""}
     ${cardCalloutHTML(lay)}
     ${tagTail}
@@ -1763,10 +1797,11 @@ $("layoutPick").addEventListener("click", (e) => {
 // The draft's suggestion, unless the author has picked their own.
 function takeSuggestedLayout() {
   flow.suggestedLayout = (flow.bitePost && flow.bitePost.Layout) || null;
-  const sug = flow.suggestedLayout || STANDARD_LAYOUT;
-  // Only the positions: the card's pieces the author has stay.
-  if (!flow.layoutPicked) flow.layout = { ...(flow.layout || {}), Image: sug.Image, KeyPoints: sug.KeyPoints };
+  // Comparison / Steps: the whole card the format wrote. Else only the positions: the card's
+  // pieces the author has stay.
+  const styled = layoutFromAnswer(flow, flow.suggestedLayout);
   renderLayoutPick();
+  if (styled) return;   // the order was picked with the format: brief, block, takeaway
   // A tag and a callout to start from, written by the model from the finished draft.
   // Asked a moment later: this runs while the draft's stream is still closing, and a request sent in
   // that instant was seen to hang on the local dev server.
@@ -1784,7 +1819,9 @@ if ($("cardEditor")) wireCardEditor($("cardEditor"), () => flow, () => (flow ? f
   () => { renderLayoutPick(); renderPreview(); }, () => renderPreview());
 
 // Drafts are kept per format and per Advanced on/off: "highlights" and "highlights+adv".
-function slot(fmt = flow.format, adv = flow.advanced) { return fmt + (adv ? "+adv" : ""); }
+function slot(fmt = flow.format, adv = flow.advanced) {
+  return fmt + (isCardFormat(fmt) ? (flow.addBrief ? "+brief" : "") + (flow.addTakeaway ? "+takeaway" : "") : "") + (adv ? "+adv" : "");
+}
 function biteLabel() { return formatLabel(flow.format) + (flow.advanced ? " · Advanced" : ""); }
 
 function renderFormatPick() {
@@ -1799,7 +1836,14 @@ function renderFormatPick() {
     return `<button type="button" class="format-opt ${on ? "on" : ""}" role="radio" aria-checked="${on}" data-format="${f.id}"
       title="${esc(f.hint)}">${formatIcon(f.shape)}<span>${esc(f.label)}<small class="${ready ? "ready" : ""}">${ready ? "✓ Draft ready" : esc(f.hint)}</small></span></button>`;
   }).join("");
+  if ($("formatTicks")) $("formatTicks").innerHTML = formatTicksHTML(flow, "b");
 }
+if ($("formatTicks")) $("formatTicks").addEventListener("change", (e) => {
+  const box = e.target.closest("[data-b-tick]");
+  if (!box || !flow) return;
+  const ticks = box.dataset.bTick === "brief" ? { addBrief: box.checked } : { addTakeaway: box.checked };
+  switchFormat(flow.format, flow.advanced, ticks);
+});
 $("formatPick").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-format]");
   if (btn) switchFormat(btn.dataset.format);
@@ -1815,9 +1859,10 @@ function stashFormat() {
 
 $("bAdvanced").addEventListener("change", (e) => { if (flow) switchFormat(flow.format, e.target.checked); });
 
-async function switchFormat(fmt, adv = flow && flow.advanced) {
-  if (!flow || (fmt === flow.format && adv === flow.advanced)) return;
+async function switchFormat(fmt, adv = flow && flow.advanced, ticks = null) {
+  if (!flow || (fmt === flow.format && adv === flow.advanced && !ticks)) return;
   stashFormat();
+  if (ticks) Object.assign(flow, ticks);
   if (flow.jobId && !flow.done) {
     // Only one job runs at a time on the server: free it for the format the author wants now.
     fetch(`/v1/bite/draft/${flow.jobId}`, { method: "DELETE", headers: headers(false) }).catch(() => {});
@@ -1891,7 +1936,7 @@ async function generate(include = []) {
     : `Sending your article to the summarizer for a <b>${esc(biteLabel())}</b> Bite…`, "");
   const payload = { Title: post.title || "", Body: post.body, BodyFormat: post.bodyFormat === "html" ? "html" : "text",
                     SourceType: post.kind === "post" ? "post" : "article", ContentId: post.id, Format: fmt,
-                    Advanced: my.advanced };
+                    Advanced: my.advanced, ...formatTicksPayload(my) };
   if (include.length) payload.IncludeFacts = include;
   let r, body;
   try {
@@ -1951,6 +1996,7 @@ function onEvent(block) {
       setBanner(`Collecting facts from your article: <b>${flow.facts.length}</b> found${attemptNote}<span class="fact-feed">${esc(data.Text)}</span>`, attemptNote ? "warn" : ""); break;
     case "headline": setSteps("headline"); setBanner("Writing the headline…" + attemptNote, attemptNote ? "warn" : ""); flow.draft.headline += data.Delta; renderPreview(); break;
     case "summary": setSteps("summary"); setBanner("Writing the summary…" + attemptNote, attemptNote ? "warn" : ""); flow.draft.summary += data.Delta; renderPreview(); break;
+    case "card": setBanner(`Bite written. Now writing its <b>${data.Kind === "steps" ? "steps" : "comparison"}</b> from it…`, ""); break;
     case "reset":
       flow.draft = { headline: "", summary: "", hashtags: [] }; flow.facts = []; renderPreview();
       attemptNote = data.Reason === "too_long" ? " (the first try was too long, so it's being shortened)"
@@ -2033,6 +2079,8 @@ const WARNING_WORDS = {
   headline_cut: () => `<b>Your title was shortened</b> to fit ${LIMITS.headline} characters. Check it still reads well.`,
   model_stopped_early: () => `<b>The ending was cut off</b>, so we removed the unfinished sentence.`,
   input_truncated: () => `Your article is long, so the summary is based on its start, headings and last paragraph.`,
+  card_not_written: () => `<b>The comparison or steps couldn't be written</b>, so this is a standard Bite. Pick the format again, or add the block yourself under Layout.`,
+  sides_alike: () => `<b>The two sides look alike:</b> this Bite may have no real before and after. Edit them, or pick another format.`,
   facts_left_out: (v) => `<b>Facts left out:</b> ${v.length} of the facts we found aren't in the Bite. Tick them below to insert them or have the Bite rewritten with them.`,
 };
 function warningsHTML(warnings) {
@@ -2975,7 +3023,13 @@ const cbState = {
   photoFromPost: false,
   lastPayload: null,
   result: null,
-  postFilter: "all",
+  postFilter: "article",     // Pick from BONC: "article" | "post" (Quick BONC)
+  tab: "pick",              // step 1: "pick" (from BONC) | "own" (write your own)
+  who: "ai",                // write your own: "ai" (AI shapes it) | "self" (as written)
+  step1Photo: "",           // the cover photo added on step 1
+  ownDraft: null,           // the own title + description, kept while on Pick from BONC
+  addBrief: false,          // Comparison / Steps: an intro first ...
+  addTakeaway: false,       // ... and a takeaway last
   language: { code: null, name: null },   // the Bite's language: detected by the AI, or picked
   untranslated: null,                     // the text before "Translate", for Undo
 };
@@ -3130,6 +3184,7 @@ function cbRenderFormatPick() {
     return `<button type="button" class="format-opt ${on ? "on" : ""}" role="radio" aria-checked="${on}" data-cb-format="${f.id}"
       title="${esc(f.hint)}">${formatIcon(f.shape)}<span>${esc(f.label)}<small>${esc(f.hint)}</small></span></button>`;
   }).join("");
+  if ($("cbFormatTicks")) $("cbFormatTicks").innerHTML = formatTicksHTML(cbState, "cb");
 }
 
 function cbSetStatus(elId, html, kind) {
@@ -3372,7 +3427,7 @@ function cbInsertIntoSummary(prefix) {
 
 async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = "", statusTarget = "cbStep1Status", isRegen = false } = {}) {
   if (cbState.busy) return;
-  cbState.busy = true;
+  cbState.busy = true; cbwUpdate();
   $("cbSubmit").disabled = true;
   $("cbSubmit").textContent = "⏳ AI is processing…";
   if ($("cbCreateFromPostBtn")) {
@@ -3394,7 +3449,7 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
     r = await fetch("/v1/bite/draft", { method: "POST", headers: headers(true), body: JSON.stringify({ ...payload, Wait: true }) });
     resJson = await r.json();
   } catch {
-    cbState.busy = false;
+    cbState.busy = false; cbwUpdate();
     $("cbSubmit").disabled = false;
     $("cbSubmit").textContent = "⚡ Process with AI & Create Bite";
     if ($("cbCreateFromPostBtn")) {
@@ -3413,7 +3468,7 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
     return;
   }
 
-  cbState.busy = false;
+  cbState.busy = false; cbwUpdate();
   $("cbSubmit").disabled = false;
   $("cbSubmit").textContent = "⚡ Process with AI & Create Bite";
   if ($("cbCreateFromPostBtn")) {
@@ -3457,9 +3512,8 @@ async function cbRunAiCreate(payload, { mode, sourcePost = null, coverImage = ""
   cbState.result = result;
   cbState.bitePost = resJson.Data.BitePost || null;
   cbState.suggestedLayout = (cbState.bitePost && cbState.bitePost.Layout) || null;
-  const cbSug = cbState.suggestedLayout || STANDARD_LAYOUT;
-  if (!cbState.layoutPicked) cbState.layout = { ...(cbState.layout || {}), Image: cbSug.Image, KeyPoints: cbSug.KeyPoints };
-  cbState.autoExtras = true;   // asked for once the draft is on screen (cbUpdateStep2UI)
+  // Comparison / Steps come with their card (the order picked with the format); else the positions.
+  cbState.autoExtras = !layoutFromAnswer(cbState, cbState.suggestedLayout);   // tag + callout once on screen
   if (savedStyle) {
     cbState.color = savedStyle.color;
     cbState.font = savedStyle.font;
@@ -3585,6 +3639,94 @@ function cbRenderPostList() {
   }).join("");
 
   cbUpdateSelectedPostBar();
+  cbwUpdate();
+}
+
+// STEP 1, as the web's "Create a Bite": Pick from BONC, or Write your own (with AI or yourself),
+// a live preview beside it, and one Next that starts the right path.
+function cbwUpdate() {
+  if (!$("cbwNext")) return;
+  const pick = cbState.tab === "pick", self = !pick && cbState.who === "self";
+  $("cbwPick").hidden = !pick; $("cbwOwn").hidden = pick; $("cbwAi").hidden = self;
+  $("cbTitleHint").hidden = self;
+  document.querySelectorAll("[data-cbw-tab]").forEach((b) => {
+    const on = b.dataset.cbwTab === cbState.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on);
+  });
+  document.querySelectorAll("[data-cbw-who]").forEach((b) => {
+    const on = b.dataset.cbwWho === cbState.who; b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
+  });
+  $("cbwTitleCount").textContent = `${$("cbTitle").value.length}/150`;
+  const post = pick && cbState.selectedPostId ? postById(cbState.selectedPostId) : null;
+  const title = post ? stripHtml(post.title || "") : $("cbTitle").value.trim();
+  const text = post ? plainText(post.body, post.bodyFormat) : $("cbBody").value.trim();
+  const img = post ? (post.coverImage || defaultCoverFor(post)) : cbState.step1Photo;
+  $("cbwPrevName").textContent = (S.me && S.me.name) || "You";
+  $("cbwPrevAv").textContent = initials((S.me && S.me.name) || "You");
+  $("cbwPrevTitle").textContent = title;
+  $("cbwPrevText").textContent = text ? (text.length > 320 ? text.slice(0, 320).trimEnd() + "…" : text)
+    : title ? "" : pick ? "Pick an article or a Quick BONC: its title and text show up here." : "Your title and description show up here as you type.";
+  $("cbwPrevImg").hidden = !img;
+  if (img) $("cbwPrevImg").src = img; else $("cbwPrevImg").removeAttribute("src");
+  const ticks = isCardFormat(cbState.format)
+    ? [cbState.addBrief && "brief", "block", cbState.addTakeaway && "takeaway"].filter(Boolean).join(" → ") : "";
+  $("cbwPrevFmt").innerHTML = self ? "✍️ Posted as you write it"
+    : `⚡ AI writes a <b>${esc(formatLabel(cbState.format))}</b> Bite${ticks ? ` · ${esc(ticks)}` : ""}${$("cbAdvanced").checked ? " · Advanced" : ""}`;
+  const ready = pick ? !!cbState.selectedPostId : !!($("cbBody").value.trim() || (self && title));
+  $("cbwNext").disabled = cbState.busy || !ready;
+  $("cbwNext").textContent = cbState.busy ? "⏳ AI is writing…" : "Next";
+}
+
+function wireCbStep1() {
+  const ownFields = () => ({ title: $("cbTitle").value, body: $("cbBody").value });
+  document.querySelector(".cbw-tabs").addEventListener("click", (e) => {
+    const tab = e.target.closest("[data-cbw-tab]");
+    if (!tab || cbState.busy || tab.dataset.cbwTab === cbState.tab) return;
+    if (tab.dataset.cbwTab === "pick") {
+      cbState.ownDraft = ownFields();          // a picked post fills the same fields
+    } else {
+      if (cbState.selectedPostId) $("cbClearBtn").click();
+      const d = cbState.ownDraft || { title: "", body: "" };
+      $("cbTitle").value = d.title; $("cbBody").value = d.body;
+      $("cbSourceType").value = "article"; $("cbContentId").value = "";
+      $("cbBody").dispatchEvent(new Event("input"));
+    }
+    cbState.tab = tab.dataset.cbwTab;
+    cbwUpdate();
+  });
+  document.querySelector(".cbw-who").addEventListener("click", (e) => {
+    const who = e.target.closest("[data-cbw-who]");
+    if (!who || cbState.busy) return;
+    cbState.who = who.dataset.cbwWho;
+    cbwUpdate();
+  });
+  $("cbAdvanced").addEventListener("change", cbwUpdate);
+  $("cbwPhotoBtn").onclick = () => $("cbwPhotoFile").click();
+  $("cbwPhotoFile").addEventListener("change", () => {
+    const f = $("cbwPhotoFile").files && $("cbwPhotoFile").files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => { cbState.step1Photo = String(rd.result || ""); cbwShowPhoto(); };
+    rd.readAsDataURL(f);
+  });
+  $("cbwPhotoRemove").onclick = () => { cbState.step1Photo = ""; $("cbwPhotoFile").value = ""; cbwShowPhoto(); };
+  $("cbwNext").onclick = () => {
+    if (cbState.busy) return;
+    if (cbState.tab === "pick") return $("cbCreateFromPostBtn").click();
+    if (cbState.who === "ai") return $("cbSubmit").click();
+    // Write it myself: step 2 with the title, the description and the photo, as written.
+    const { title, body } = ownFields();
+    $("cbWriteOwnBtn").click();
+    $("cbTitle2").value = title.trim();
+    $("cbSummary2").value = body.trim();
+    if (cbState.step1Photo) { cbState.photo = cbState.step1Photo; cbState.color = "blur"; }
+    cbUpdateStep2UI(); cbUpdateCoverPreview();
+  };
+  cbwUpdate();
+}
+function cbwShowPhoto() {
+  $("cbwPhotoOn").hidden = !cbState.step1Photo; $("cbwPhotoBtn").hidden = !!cbState.step1Photo;
+  if (cbState.step1Photo) $("cbwPhotoImg").src = cbState.step1Photo;
+  cbwUpdate();
 }
 
 function cbUpdateSelectedPostBar() {
@@ -3696,9 +3838,11 @@ function initCreateBiteTab() {
   };
 
   $("cbBody").addEventListener("input", () => {
-    const n = $("cbBody").value.trim().length;
-    $("cbBodyCount").textContent = `${n.toLocaleString()} chars`;
+    $("cbBodyCount").textContent = `${$("cbBody").value.length.toLocaleString()}/10000`;
+    cbwUpdate();
   });
+  $("cbTitle").addEventListener("input", cbwUpdate);
+  wireCbStep1();
   $("cbBody").addEventListener("paste", (e) => {
     if ($("cbBodyFormat")?.value === "html") return;
     const pasted = (e.clipboardData || window.clipboardData)?.getData("text/plain") || "";
@@ -3718,7 +3862,13 @@ function initCreateBiteTab() {
     const btn = e.target.closest("[data-cb-format]");
     if (!btn || cbState.busy) return;
     cbState.format = btn.dataset.cbFormat;
-    cbRenderFormatPick();
+    cbRenderFormatPick(); cbwUpdate();
+  });
+  $("cbFormatTicks").addEventListener("change", (e) => {
+    const box = e.target.closest("[data-cb-tick]");
+    if (!box) return;
+    if (box.dataset.cbTick === "brief") cbState.addBrief = box.checked; else cbState.addTakeaway = box.checked;
+    cbwUpdate();
   });
 
   $("cbClearBtn").onclick = () => {
@@ -3755,6 +3905,7 @@ function initCreateBiteTab() {
       SourceType: $("cbSourceType").value || "article",
       Format: cbState.format,
       Advanced: !!$("cbAdvanced").checked,
+      ...formatTicksPayload(cbState),
     };
     const cid = $("cbContentId").value.trim();
     if (cid) payload.ContentId = cid;
@@ -3763,7 +3914,7 @@ function initCreateBiteTab() {
     cbRunAiCreate(payload, {
       mode: picked ? "post-ai" : "external-ai",
       sourcePost: picked,
-      coverImage: picked ? (picked.coverImage || "") : "",
+      coverImage: picked ? (picked.coverImage || "") : (cbState.step1Photo || ""),
       statusTarget: "cbStep1Status",
     });
   };
@@ -3821,6 +3972,7 @@ function initCreateBiteTab() {
       ContentId: $("cbContentId").value.trim() || post.id,
       Format: cbState.format,
       Advanced: !!$("cbAdvanced").checked,
+      ...formatTicksPayload(cbState),
     }, { mode: "post-ai", sourcePost: post, coverImage: post.coverImage || "", statusTarget: "cbPostStatus" });
   };
 

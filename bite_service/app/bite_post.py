@@ -84,5 +84,6 @@ def bite_post(snapshot: dict, source_slug=None) -> dict | None:
         "SourceType": SOURCE_TYPES.get(snapshot.get("SourceType")) if source_post_id else None,
         "SourceSlug": source_slug(source_post_id) if source_post_id and source_slug else None,
         "BiteSlug": bite_slug(title, snapshot["BiteId"]) if snapshot.get("BiteId") else None,
-        "Layout": suggest(result.get("Summary") or ""),
+        # Comparison / Steps come with their card (app/card_formats.py); else from the text.
+        "Layout": result.get("Layout") or suggest(result.get("Summary") or ""),
     }

@@ -153,6 +153,28 @@ author first picks that card. Copy the answer into the author's `Layout`; they c
 comparison or steps, the block is required (`400` with `field: "Layout"` otherwise). Before
 `db/bite_card.sql` has run on a database, only the positions are saved and the save's `Message` says so.
 
+**Comparison and Steps as formats (picked before the AI writes, since 30 Dec 2026).** The format
+picker can offer Comparison and Steps beside Brief, Highlights and the rest, with two ticks:
+**Add brief** and **Add takeaway**. Send them with the draft:
+
+```
+POST /v1/bite/draft
+{ "Body": "...", "Format": "comparison", "AddBrief": true, "AddTakeaway": true, "Wait": true }
+```
+
+- **One job, two model calls:** the AI writes the Bite, then its comparison or steps from it (a
+  few seconds more). The stream sends a `card` event between the two.
+- **The card is in the order picked:** the brief, then the block, then the takeaway.
+  `BitePost.Layout` comes back ready, with `Style`, the block, `KeyPoints: "end"` (so the block
+  comes after the brief), and the takeaway as the `Takeaway` callout, which closes the card.
+- **The `Summary`** keeps the intro and the bullet points, but not the takeaway (the callout says
+  it). A reader that ignores `Layout` still gets the whole Bite.
+- **Ticks:** with no ticks, the card is the block alone. They are ignored for the other formats.
+- **The author can change it afterwards:** move the block like any key points, and edit every
+  piece, before posting.
+- **If the block can't be written,** the Bite still comes back as a standard card, with a
+  `card_not_written` warning.
+
 ## 6. The theme (one card for every Bite)
 
 | Token | Value |

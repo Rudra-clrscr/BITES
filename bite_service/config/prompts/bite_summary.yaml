@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v18
+version: bite-summary-v19
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -87,6 +87,14 @@ formats:
     Each point is one short sentence, about 15 words, with its specifics: names, figures, places, results. Always end with the takeaway: it is required and never empty, and does not repeat the points.
     Write the points without bullet symbols or numbers.
     Return JSON: {{"headline": "...", "points": ["...", "...", "..."], "takeaway": "...", "key_terms": ["...", "...", "...", "..."], "hashtags": ["#...", "#...", "#..."], "language": "..."}}
+
+  brief_highlights_takeaway: |-
+    Format: an intro of 1 or 2 sentences with the main outcome, then bullet points with the key points behind it, then a takeaway of 1 sentence: what it means, or the call to action.
+    Always write the intro first and the takeaway last: both are required and never empty.
+    Write 4 to 6 points when the article has that many key points, never more than 6; fewer only when it really has fewer. Never pad with a weak or repeated point, and do not repeat the intro in the points or the points in the takeaway.
+    Each point is one short sentence, about 15 words, with its specifics: names, figures, places, results.
+    Write the points without bullet symbols or numbers.
+    Return JSON: {{"headline": "...", "intro": "...", "points": ["...", "...", "..."], "takeaway": "...", "key_terms": ["...", "...", "...", "..."], "hashtags": ["#...", "#...", "#..."], "language": "..."}}
 
 # For an article short enough to be its own Bite: the author's text is used as it is, and the
 # model only finds the key terms and hashtags.

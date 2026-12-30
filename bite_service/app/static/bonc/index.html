@@ -7,7 +7,7 @@
 <!-- The Bite card's font (design tokens, 29 Dec 2026): Inter; the system font when offline. -->
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="/bonc/bonc.css?v=2.7">
+<link rel="stylesheet" href="/bonc/bonc.css?v=3.0">
 </head>
 <body>
 <!-- Front-end for BONC Bite in the BONC Network web look.
@@ -130,122 +130,142 @@
           </button>
         </div>
 
-        <!-- STEP 1 OF 2: Write, Paste Article for AI, or Pick a BONC Post -->
-        <div id="cbStep1" class="cb-step1">
-          <button type="button" class="cb-own-hero" id="cbWriteOwnBtn">
-            <div class="cb-own-hero-ico">✍️</div>
-            <div class="cb-own-hero-text">
-              <b>Write your own Bite</b>
-              <span>Write it in your words. Add a photo, or post it as a text card.</span>
-            </div>
-            <span class="cb-own-hero-arrow">›</span>
-          </button>
+        <!-- STEP 1 OF 2, as the web's "Create a Bite" (30 Dec 2026): a live preview on the left;
+             Pick from BONC (Articles / Quick BONC) or Write your own (with AI, or yourself). -->
+        <div id="cbStep1" class="cb-step1 cbw">
+          <aside class="cbw-preview" aria-label="Preview">
+            <div class="cbw-prev-head">⚡ Preview</div>
+            <div class="cbw-prev-quote" aria-hidden="true">❝</div>
+            <div class="cbw-prev-author"><span class="cbw-prev-av" id="cbwPrevAv">R</span>
+              <div><b id="cbwPrevName">You</b><small>Just now</small></div></div>
+            <img class="cbw-prev-img" id="cbwPrevImg" src="" alt="" hidden>
+            <div class="cbw-prev-title" id="cbwPrevTitle"></div>
+            <div class="cbw-prev-text" id="cbwPrevText">Your title and description show up here as you type.</div>
+            <div class="cbw-prev-fmt" id="cbwPrevFmt"></div>
+          </aside>
 
-          <!-- Paste Whole Article Content for AI (POST /v1/bite/summary, "Wait": true) -->
-          <div class="cb-paste-card card">
-            <div class="cb-paste-head">
-              <div>
-                <div class="cb-badge-row">
-                  <span class="bite-pill">✨ EXTERNAL ARTICLE → AI BITE</span>
-                  <code class="cb-endpoint-tag">POST /v1/bite/summary</code>
-                </div>
-                <h3>Paste a full article from outside BONC</h3>
-                <p class="muted small">Copy and paste any article from outside the BONC platform — AI processes it and creates the Bite into Step 2.</p>
+          <div class="cbw-main">
+            <div class="cbw-tabs" role="tablist">
+              <button type="button" role="tab" class="cbw-tab on" data-cbw-tab="pick" aria-selected="true">Pick from BONC</button>
+              <button type="button" role="tab" class="cbw-tab" data-cbw-tab="own" aria-selected="false">Write your own</button>
+            </div>
+
+            <!-- Pick from BONC -->
+            <div id="cbwPick" class="cbw-panel">
+              <div class="cbw-subtabs cb-post-filters" id="cbPostFilters">
+                <button type="button" class="cb-pill active" data-post-filter="article">Articles</button>
+                <button type="button" class="cb-pill" data-post-filter="post">Quick BONC</button>
               </div>
-              <button type="button" class="btn btn-outline xs" id="cbClearBtn">Clear</button>
-            </div>
-            <div class="field">
-              <label for="cbTitle">Article Title <span class="muted small">(optional)</span></label>
-              <input class="input" id="cbTitle" maxlength="1000" placeholder="Enter or paste article title">
-              <small class="muted cb-field-hint" id="cbTitleHint">Leave it empty and AI writes the Bite's title.</small>
-            </div>
-            <div class="field">
-              <label for="cbBody">Whole Article Content <span class="req">*</span> <span class="counter inline" id="cbBodyCount">0 chars</span></label>
-              <textarea class="input cb-body-area" id="cbBody" rows="6" placeholder="Copy and paste the whole article content here (plain text or HTML)…"></textarea>
-            </div>
-            <div class="field">
-              <div class="format-pick-label">Bite Format</div>
-              <div class="format-pick" id="cbFormatPick" role="radiogroup" aria-label="AI Bite format"></div>
-            </div>
-            <div class="field">
-              <label for="cbBiteLanguage">Bite Language</label>
-              <select class="select sm cb-lang-select" id="cbBiteLanguage" aria-label="Language of the Bite">
-                <option value="">Same as the article</option>
-              </select>
-              <small class="muted cb-field-hint" id="cbBiteLanguageHint">AI writes the Bite in your article's language. Pick another one to get it translated.</small>
-            </div>
-            <label class="adv-toggle" for="cbAdvanced">
-              <input type="checkbox" id="cbAdvanced" role="switch">
-              <span class="sw" aria-hidden="true"></span>
-              <span class="txt"><b>Advanced Bite</b><small>Extract facts and exact figures from the pasted article.</small></span>
-            </label>
-            <details class="cb-more-fields">
-              <summary>Additional API fields (BodyFormat, SourceType, ContentId, IncludeFacts)</summary>
-              <div class="cb-more-inner">
-                <div class="field two">
-                  <div>
-                    <label for="cbBodyFormat">BodyFormat</label>
-                    <select class="select sm" id="cbBodyFormat">
-                      <option value="auto">auto (detect HTML or text)</option>
-                      <option value="text">text</option>
-                      <option value="html">html</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label for="cbSourceType">SourceType</label>
-                    <select class="select sm" id="cbSourceType">
-                      <option value="article">article</option>
-                      <option value="network_article">network_article</option>
-                      <option value="post">post</option>
-                      <option value="group_post">group_post</option>
-                    </select>
-                  </div>
+              <div class="cb-search-box">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="search" id="cbPostSearch" placeholder="Search your articles">
+              </div>
+              <div class="cb-post-list" id="cbPostList"></div>
+              <div class="cb-selected-bar" id="cbSelectedPostBar" hidden>
+                <img class="cb-selected-thumb" id="cbSelectedPostThumb" src="" alt="" hidden>
+                <div class="cb-selected-info">
+                  <small>Selected · AI makes the Bite from it</small>
+                  <b id="cbSelectedPostTitle">—</b>
                 </div>
-                <div class="field two">
-                  <div>
-                    <label for="cbContentId">ContentId <span class="muted small">(optional)</span></label>
-                    <input class="input sm" id="cbContentId" maxlength="128" placeholder="Optional external id">
-                  </div>
-                  <div>
-                    <label for="cbIncludeFacts">IncludeFacts <span class="muted small">(optional, one per line)</span></label>
-                    <textarea class="input sm" id="cbIncludeFacts" rows="1" placeholder="Facts to include"></textarea>
-                  </div>
+                <div class="cb-selected-actions">
+                  <button type="button" class="btn btn-outline xs" id="cbClearSelectedPostBtn">Clear</button>
+                  <button type="button" class="btn btn-primary sm" id="cbCreateFromPostBtn" hidden>⚡ Create Bite</button>
                 </div>
               </div>
-            </details>
+              <div id="cbPostStatus" class="banner" hidden></div>
+            </div>
+
+            <!-- Write your own: with AI (it shapes your text into a Bite) or yourself -->
+            <div id="cbwOwn" class="cbw-panel" hidden>
+              <div class="cbw-who" role="radiogroup" aria-label="Who writes the Bite">
+                <button type="button" class="cbw-who-opt on" data-cbw-who="ai" role="radio" aria-checked="true">
+                  <b>⚡ Write with AI</b><small>Write it out, AI shapes it into a Bite</small></button>
+                <button type="button" class="cbw-who-opt" data-cbw-who="self" role="radio" aria-checked="false">
+                  <b>✍️ Write it myself</b><small>Your words as they are, no AI</small></button>
+              </div>
+              <div class="cbw-card">
+                <div class="cbw-field">
+                  <label for="cbTitle">Title <span class="cbw-count" id="cbwTitleCount">0/150</span></label>
+                  <input class="input" id="cbTitle" maxlength="150" placeholder="Give your Bite a headline">
+                  <small class="muted cb-field-hint" id="cbTitleHint">Leave it empty and AI writes the Bite's title.</small>
+                </div>
+                <div class="cbw-field">
+                  <label for="cbBody">Description <span class="cbw-count" id="cbBodyCount">0/10000</span></label>
+                  <textarea class="input cb-body-area" id="cbBody" rows="8" maxlength="10000" placeholder="What's the story? Write it out and we'll shape it into a Bite."></textarea>
+                </div>
+                <div class="cbw-field">
+                  <label>Cover photo <span class="cbw-count">Optional</span></label>
+                  <button type="button" class="cbw-photo" id="cbwPhotoBtn">＋ Add a cover photo</button>
+                  <div class="cbw-photo-on" id="cbwPhotoOn" hidden><img id="cbwPhotoImg" src="" alt="">
+                    <button type="button" class="btn btn-outline xs" id="cbwPhotoRemove">Remove</button></div>
+                  <input type="file" id="cbwPhotoFile" accept="image/*" hidden>
+                </div>
+              </div>
+            </div>
+
+            <!-- How the AI writes it: for a picked post and for Write with AI -->
+            <div class="cbw-card cbw-ai" id="cbwAi">
+              <label class="adv-toggle cbw-adv" for="cbAdvanced">
+                <input type="checkbox" id="cbAdvanced" role="switch">
+                <span class="sw" aria-hidden="true"></span>
+                <span class="txt"><b>✨ Advanced Bite</b><small>More facts &amp; advanced figures from your articles</small></span>
+              </label>
+              <div class="format-pick-label">Choose your format</div>
+              <div class="format-pick cbw-formats" id="cbFormatPick" role="radiogroup" aria-label="AI Bite format"></div>
+              <div class="format-ticks" id="cbFormatTicks"></div>
+              <details class="cb-more-fields">
+                <summary>More options (language, BodyFormat, SourceType, ContentId, IncludeFacts)</summary>
+                <div class="cb-more-inner">
+                  <div class="field">
+                    <label for="cbBiteLanguage">Bite Language</label>
+                    <select class="select sm cb-lang-select" id="cbBiteLanguage" aria-label="Language of the Bite">
+                      <option value="">Same as the article</option>
+                    </select>
+                    <small class="muted cb-field-hint" id="cbBiteLanguageHint">AI writes the Bite in your article's language. Pick another one to get it translated.</small>
+                  </div>
+                  <div class="field two">
+                    <div>
+                      <label for="cbBodyFormat">BodyFormat</label>
+                      <select class="select sm" id="cbBodyFormat">
+                        <option value="auto">auto (detect HTML or text)</option>
+                        <option value="text">text</option>
+                        <option value="html">html</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="cbSourceType">SourceType</label>
+                      <select class="select sm" id="cbSourceType">
+                        <option value="article">article</option>
+                        <option value="network_article">network_article</option>
+                        <option value="post">post</option>
+                        <option value="group_post">group_post</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field two">
+                    <div>
+                      <label for="cbContentId">ContentId <span class="muted small">(optional)</span></label>
+                      <input class="input sm" id="cbContentId" maxlength="128" placeholder="Optional external id">
+                    </div>
+                    <div>
+                      <label for="cbIncludeFacts">IncludeFacts <span class="muted small">(optional, one per line)</span></label>
+                      <textarea class="input sm" id="cbIncludeFacts" rows="1" placeholder="Facts to include"></textarea>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
             <div id="cbStep1Status" class="banner" hidden></div>
-            <button type="button" class="btn btn-primary cb-ai-submit" id="cbSubmit">⚡ Process with AI &amp; Create Bite</button>
+
+            <!-- kept for the handlers: Next presses one of these -->
+            <button type="button" id="cbWriteOwnBtn" hidden></button>
+            <button type="button" id="cbClearBtn" hidden></button>
+            <button type="button" id="cbSubmit" hidden>⚡ Process with AI &amp; Create Bite</button>
           </div>
 
-          <!-- Or summarise a BONC post (Image 5) -->
-          <div class="cb-posts-section">
-            <h3 class="cb-sec-title">Or summarise a BONC post</h3>
-            <div class="cb-info-banner">
-              <span class="cb-info-ico">✨</span>
-              <span>Pick any post or article. Its title, image and content are fetched automatically — AI summarises it to fit 750 characters.</span>
-            </div>
-            <div class="cb-search-box">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-              <input type="search" id="cbPostSearch" placeholder="Search posts, articles or people">
-            </div>
-            <div class="cb-post-filters" id="cbPostFilters">
-              <button type="button" class="cb-pill active" data-post-filter="all">All</button>
-              <button type="button" class="cb-pill" data-post-filter="post">Quick BONC</button>
-              <button type="button" class="cb-pill" data-post-filter="article">Articles</button>
-            </div>
-            <div class="cb-post-list" id="cbPostList"></div>
-            <div class="cb-selected-bar" id="cbSelectedPostBar" hidden>
-              <img class="cb-selected-thumb" id="cbSelectedPostThumb" src="" alt="" hidden>
-              <div class="cb-selected-info">
-                <small>Selected · all fields filled above</small>
-                <b id="cbSelectedPostTitle">—</b>
-              </div>
-              <div class="cb-selected-actions">
-                <button type="button" class="btn btn-outline xs" id="cbClearSelectedPostBtn">Clear</button>
-                <button type="button" class="btn btn-primary sm" id="cbCreateFromPostBtn">⚡ Create Bite</button>
-              </div>
-            </div>
-            <div id="cbPostStatus" class="banner" hidden></div>
+          <div class="cbw-foot">
+            <span>Nothing is published until you press BONC it.</span>
+            <button type="button" class="btn btn-primary" id="cbwNext" disabled>Next</button>
           </div>
         </div>
 
@@ -962,6 +982,7 @@
       <div class="bite-edit-col">
         <div class="format-pick-label">Format</div>
         <div class="format-pick" id="formatPick" role="radiogroup" aria-label="Bite format"></div>
+        <div class="format-ticks" id="formatTicks"></div>
         <label class="adv-toggle" for="bAdvanced">
           <input type="checkbox" id="bAdvanced" role="switch">
           <span class="sw" aria-hidden="true"></span>
@@ -1087,6 +1108,6 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="/demo/bite-length.js"></script>
-<script src="/bonc/bonc.js?v=2.7"></script>
+<script src="/bonc/bonc.js?v=3.0"></script>
 </body>
 </html>

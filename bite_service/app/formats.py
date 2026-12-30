@@ -4,6 +4,10 @@
     highlights           bullet points
     brief_highlights     1-2 sentences, then bullet points
     highlights_takeaway  bullet points, then 1-2 sentences to close
+    brief_highlights_takeaway  an intro, bullet points, then a takeaway
+
+Comparison and Steps are formats too (app/card_formats.py): a Bite in one of these, then its
+block written from it.
 
 How many bullet points is the model's call, from what the article holds: the prompt asks for 5
 or 6 when the article has that many, at most 6 (MAX_POINTS, decided 2026-12-24: Bites kept
@@ -204,6 +208,9 @@ FORMATS: dict[str, Format] = {f.id: f for f in (
            (Part("intro", "text"), Part("points", "points", 2, MAX_POINTS))),
     Format("highlights_takeaway", "Highlights + Takeaway",
            (Part("points", "points", 2, MAX_POINTS), Part("takeaway", "text"))),
+    # Comparison / Steps with both ticks (app/card_formats.py), and usable on its own.
+    Format("brief_highlights_takeaway", "Brief + Highlights + Takeaway",
+           (Part("intro", "text"), Part("points", "points", 2, MAX_POINTS), Part("takeaway", "text"))),
 )}
 
 

@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from app.bite_card import CardRequest, write_card
+from app.card_formats import CARD_FORMATS, write_card_format
 from app.config import QueueSettings
 from app.llm import LlmError
 from app.summarizer import Article, Summarizer, SummaryFailed
@@ -43,7 +44,7 @@ class QueueFull(Exception):
 @dataclass(frozen=True)
 class Event:
     seq: int
-    kind: str      # queue | started | fact | headline | summary | reset | done | failed | cancelled
+    kind: str      # queue | started | fact | headline | summary | reset | card | done | failed | cancelled
     data: dict
 
 
@@ -91,6 +92,8 @@ def _key(a: Article | TranslateRequest) -> str | None:
         text = hashlib.sha1(f"{a.headline}\n{a.summary}\n{' '.join(a.hashtags)}".encode()).hexdigest()[:12]
         return f"translate:{a.source_type}:{a.content_id}:{a.target}:{text}"
     key = f"{a.source_type}:{a.content_id}:{a.format}" + (":advanced" if a.advanced else "")
+    if a.format in CARD_FORMATS:   # the ticks change the Bite
+        key += f":brief={int(a.add_brief)}:takeaway={int(a.add_takeaway)}"
     if a.include_facts:   # a rewrite with the author's facts is its own job
         key += ":include:" + hashlib.sha1("\n".join(sorted(a.include_facts)).encode()).hexdigest()[:12]
     return key
@@ -310,6 +313,8 @@ class JobQueue:
                 result = write_card(self.summarizer, job.article, on_event=on_event, cancel=job.cancel)
             elif isinstance(job.article, TranslateRequest):
                 result = translate(self.summarizer, job.article, on_event=on_event, cancel=job.cancel)
+            elif job.article.format in CARD_FORMATS:
+                result = write_card_format(self.summarizer, job.article, on_event=on_event, cancel=job.cancel)
             else:
                 result = self.summarizer.summarize(job.article, on_event=on_event, cancel=job.cancel)
             outcome = ("succeeded", "done", {"Result": result.as_dict()})

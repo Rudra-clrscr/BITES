@@ -86,6 +86,7 @@ from app.notifications import PAGE_SIZE as NOTIFICATION_PAGE_SIZE
 from app.notifications import PAGE_SIZE_MAX as NOTIFICATION_PAGE_SIZE_MAX
 from app.notifications import TYPE_MAX_CHARS as NOTIFICATION_TYPE_MAX_CHARS
 from app.notifications import TYPES_MAX as NOTIFICATION_TYPES_MAX
+from app.card_formats import CARD_FORMATS
 from app.formats import DEFAULT_FORMAT, FORMATS, MAX_FACTS
 from app.hashtags import HASHTAG_MAX_CHARS, MAX_HASHTAGS
 from app.hashtags import check as check_hashtags
@@ -208,9 +209,15 @@ def _parse_article():
         if content_id and len(content_id) > MAX_CONTENT_ID_CHARS:
             return None, _error(400, "invalid_field", "ContentId is too long", field="ContentId")
     bite_format = body.get("Format") or DEFAULT_FORMAT
-    if not isinstance(bite_format, str) or bite_format not in FORMATS:
-        return None, _error(400, "invalid_field", f"Format must be one of {', '.join(FORMATS)}",
+    if not isinstance(bite_format, str) or (bite_format not in FORMATS and bite_format not in CARD_FORMATS):
+        return None, _error(400, "invalid_field", f"Format must be one of {', '.join([*FORMATS, *CARD_FORMATS])}",
                             field="Format")
+    ticks = {}
+    for name in ("AddBrief", "AddTakeaway"):   # comparison / steps only; ignored otherwise
+        value = body.get(name, False)
+        if value is not None and not isinstance(value, bool):
+            return None, _error(400, "invalid_field", f"{name} must be true or false", field=name)
+        ticks[name] = bool(value) and bite_format in CARD_FORMATS
     advanced = body.get("Advanced", False)
     if advanced is None:
         advanced = False
@@ -225,7 +232,7 @@ def _parse_article():
     include = tuple(dict.fromkeys(" ".join(f.split()) for f in include))
     return Article(title=title, body=text, body_format=fmt, source_type=source_type,
                    content_id=content_id, format=bite_format, advanced=advanced or bool(include),
-                   include_facts=include), None
+                   include_facts=include, add_brief=ticks["AddBrief"], add_takeaway=ticks["AddTakeaway"]), None
 
 
 def _with_urls(data: dict, create: bool = False) -> dict:
@@ -1248,7 +1255,8 @@ def get_settings():
             "max_hashtags": MAX_HASHTAGS,
             "hashtag_max_chars": HASHTAG_MAX_CHARS,
         },
-        "formats": [{"id": f.id, "label": f.label} for f in FORMATS.values()],
+        "formats": [*({"id": f.id, "label": f.label} for f in FORMATS.values()),
+                    {"id": "comparison", "label": "Comparison"}, {"id": "steps", "label": "Steps"}],
         "default_format": DEFAULT_FORMAT,
         "advanced": {
             "label": "Advanced Bite",

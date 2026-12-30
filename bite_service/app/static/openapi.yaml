@@ -129,6 +129,7 @@ paths:
                   Body: "GreenPack Industries started in 2019 in a rented shed in Bhosari with 6 people. This March we opened our second plant in Chakan, Pune. It employs 120 people and makes 4.5 tonnes of compostable food packaging every day. Orders grew from Rs 2.1 crore in FY24 to Rs 6.8 crore in FY26. We funded the new plant with a Rs 9 crore loan from SIDBI and our own profits. We needed 64 machine operators, so we started a 6-week training programme with ITI Pune; 40% of the first batch are women. Bagasse prices rose 30% last year, so we signed 3-year contracts with sugar mills in Satara."
                   ContentId: "1042"
                   Advanced: true
+                  Layout: null
                   Wait: true
               short:
                 summary: Short article - the article itself is the Bite
@@ -162,6 +163,7 @@ paths:
                   ContentId: "1042"
                   Format: brief
                   Advanced: false
+                  Layout: null
                   IncludeFacts: []
                   TargetLanguage: null
                   Partial: {Headline: "", Summary: ""}
@@ -198,6 +200,7 @@ paths:
                       - {Hashtag: "#कम्पोस्टेबलपैकेजिंग", Language: hi}
                       - {Hashtag: "#पुणे", Language: hi}
                     Advanced: false
+                    Layout: null
                     Facts: []
                   Error: null
                   CreatedAt: "2026-12-11T09:30:00Z"
@@ -224,6 +227,7 @@ paths:
                   ContentId: "1043"
                   Format: brief
                   Advanced: false
+                  Layout: null
                   IncludeFacts: []
                   TargetLanguage: null
                   Partial: {Headline: "", Summary: ""}
@@ -1945,9 +1949,20 @@ components:
           description: The article id. Send it - with `SourceType`, `Format` and `Advanced` it makes a double tap return the same job.
         Format:
           type: string
-          enum: [brief, highlights, brief_highlights, highlights_takeaway]
+          enum: [brief, highlights, brief_highlights, highlights_takeaway, brief_highlights_takeaway, comparison, steps]
           default: brief_highlights
-          description: "`brief_highlights` (the default): 1-2 sentences, then points. `brief`: one paragraph (a short article is then used as it is). `highlights`: bullet points only. `highlights_takeaway`: points, then 1-2 closing sentences."
+          description: "`brief_highlights` (the default): 1-2 sentences, then points. `brief`: one paragraph (a short article is then used as it is). `highlights`: bullet points only. `highlights_takeaway`: points, then 1-2 closing sentences. `brief_highlights_takeaway`: an intro, points, then a takeaway.
+
+
+            **`comparison`, `steps`**: the Bite's key points as two sides (before | after) or as numbered steps. One job: the model writes the Bite, then its block from it (a few seconds more; the stream sends a `card` event between them). With `AddBrief` the card starts with an intro, with `AddTakeaway` it ends with a takeaway. `Result.Layout` (and `BitePost.Layout`) comes back with `Style` and the block, `KeyPoints: end` (the brief, then the block) and the takeaway as the `Takeaway` callout, which then is not in the `Summary`. The `Summary` keeps the intro and the points. If the block can't be written, the Bite comes back as a standard card with a `card_not_written` warning."
+        AddBrief:
+          type: boolean
+          default: false
+          description: "`comparison` / `steps` only (ignored otherwise): start with an intro of 1-2 sentences."
+        AddTakeaway:
+          type: boolean
+          default: false
+          description: "`comparison` / `steps` only (ignored otherwise): end with a takeaway, as the card's `Takeaway` callout."
         Advanced:
           type: boolean
           default: false
@@ -2168,6 +2183,10 @@ components:
               Hashtag: {type: string, example: "#AutonomousAgents"}
               Language: {type: string, nullable: true, description: "The language code of this tag (`en`, `hi`, the Bite's own)."}
         Advanced: {type: boolean}
+        Layout:
+          allOf: [{$ref: "#/components/schemas/Layout"}]
+          nullable: true
+          description: "Format `comparison` / `steps`: the card, with its block and the takeaway callout. Null for the other formats (`BitePost.Layout` is then suggested from the text)."
         Facts:
           type: array
           description: Advanced Bite only.
