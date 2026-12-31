@@ -152,11 +152,18 @@ On 4 CPU threads (31 Dec 2026) a Bite and its card took 16-17 s into Hindi, 10 s
 29-42 s into Kannada, Punjabi, Odia and Malayalam (more tokens per word); BONC B&G AI (q4_K_M)
 took 40-77 s into Hindi, with far more wrong words.
 
+The Ollama container keeps both models loaded (`OLLAMA_MAX_LOADED_MODELS: "2"` in
+`docker-compose.yml`, about 1.4 GB more memory). With one, every switch between a Bite and a
+translation unloaded one model and loaded the other: the first translation after deploy took 67 s
+against 40-49 s warm, so each switch cost the second request around 10-20 s.
+
 Both models use `OLLAMA_NUM_THREAD` threads. Each copy runs one job at a time, but staging and
-production share this Ollama: a staging Bite and a production translation can now run at the same
+production share this Ollama: a staging Bite and a production translation can run at the same
 time (two different models), 4 + 4 threads next to BONC_Legal's 4. If that slows the box, set
-`OLLAMA_MAX_LOADED_MODELS=1` on the Ollama container: one model at a time, at the cost of loading
-the other (a few seconds) when it is next asked for.
+`OLLAMA_MAX_LOADED_MODELS: "1"` and recreate the Ollama container: one model at a time, at the
+cost of the swap above.
+
+Check both are loaded with `sudo docker exec bonc-bite-ollama-1 ollama ps`.
 
 The thread count and context size live in the model because the OpenAI-compatible endpoint
 the API uses can't take them per request. `setup.sh` and `update.sh` run it. Run it by hand

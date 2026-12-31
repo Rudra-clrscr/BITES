@@ -734,8 +734,11 @@ paths:
         A translation with such words is asked for once more, naming them, before it is returned.
 
         Translations are made by BONC B&G AI Translate (Tencent Hy-MT3 1.8B), a model made only to
-        translate: `Result.Model` says "BONC B&G AI Translate". Only Hinglish, into or out of, is
-        translated by BONC B&G AI (`Result.Model` "BONC B&G AI"). The answer is the same either way.
+        translate: `Result.Model` says "BONC B&G AI Translate". Into Hinglish, it writes everyday
+        business Hindi and the service writes that in Latin letters, English words with their English
+        spelling ("Site par ghoomkar har fitting ki ginti karein"); a Bite in Hindi becomes Hinglish
+        with no model, at once. Only a Bite written IN Hinglish is translated by BONC B&G AI
+        (`Result.Model` "BONC B&G AI"). The answer is the same either way.
 
         Send the Bite's `Layout` too and its card is translated with it, in the same call: the tag,
         the callout, the comparison and the steps come back in `Result.Layout`.

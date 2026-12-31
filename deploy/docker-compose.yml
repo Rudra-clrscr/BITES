@@ -13,7 +13,9 @@ services:
     environment:
       # One Bite at a time: the API's own queue (app/jobs.py) holds the rest in line.
       OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_MAX_LOADED_MODELS: "1"
+      # Two: the Bite model and the translator stay loaded side by side (~1.4 GB more), so a
+      # translation after a Bite (or the reverse) no longer waits 10-20 s to swap models.
+      OLLAMA_MAX_LOADED_MODELS: "2"
       OLLAMA_FLASH_ATTENTION: "1"
       OLLAMA_KV_CACHE_TYPE: "q8_0"
       # -1 = keep the model loaded; an unload costs the next Bite a cold start (~30 s+ on CPU).
