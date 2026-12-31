@@ -13,7 +13,8 @@ read it in theirs (POST /v1/bite/translate). It runs in the same one-at-a-time q
        app/language.wrong_language) Asked once more, with a reminder (`retries.language`).
     3. The text is held to the Bite limits like a Bite (limits.max_chars, headline_max_chars).
     4. Warnings: a figure that is not in the original (`number_not_in_source`), a figure of the
-       original that is missing (`number_left_out`), still the wrong language, a cut.
+       original that is missing (`number_left_out`), still the wrong language, a cut, words
+       that are not words of the language (`untranslated_words`, see odd_words).
 
 THE CARD'S PIECES (31 Dec 2026). With the Bite's `Layout`, its tag, callout text, comparison and
 steps are translated in the SAME call, as more keys of the JSON (`card_fields`), each list with
@@ -30,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import unicodedata
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -42,7 +44,7 @@ from app.hashtags import normalize as normalize_hashtags
 from app.language import LANGUAGES, Detected, lacks_hindi, resolve, wrong_language
 from app.llm import Completion
 from app.output import OutputError, StreamReader, clean, parse
-from app.textlen import COUNT_RULE, read_time_sec, script_counts, script_of
+from app.textlen import COUNT_RULE, _script_of_char, read_time_sec, script_counts, script_of
 
 if TYPE_CHECKING:
     from app.summarizer import OnEvent, Summarizer
@@ -228,6 +230,40 @@ def _keys(payload: dict) -> str:
 _ACCENTED = re.compile("[\u0100-\u024f\u1e00-\u1eff]")
 
 
+# A link, an e-mail address or a figure such as 2.5 is not a word to check.
+_NOT_WORDS = re.compile(r"\S+[.@/]\S+")
+_WORDS = re.compile(r"[^\s.,;:!?()\[\]{}\"'\u201c\u201d\u2018\u2019|\u2022\u2026\u2013\u2014-]+")
+
+
+def odd_words(text: str, script: str) -> list[str]:
+    """The words of a translation into a non-Latin script that are not words of it, each once:
+
+    - a word that starts in the script and goes on in Latin letters: the 2B model began the word
+      and fell back to English ("मार्केट पULSE", "अisle", 31 Dec). A Latin name with the
+      language's own ending ("LEDला") is fine.
+    - an everyday English word in small letters ("हेलाइन bulbs", 31 Dec). A name ("GreenPack")
+      or an abbreviation ("LED") has capitals and stays as written.
+    - the same sign twice in a row ("फ़ज़़़ीय"): not a word of any language.
+
+    Nothing for a target written in Latin letters: English and Hinglish are checked by language.
+    """
+    if script == "latin":
+        return []
+    found: list[str] = []
+    for word in _WORDS.findall(_NOT_WORDS.sub(" ", text)):
+        if "#" in word or any(ch.isdigit() for ch in word):
+            continue
+        kinds = [_script_of_char(ord(ch)) for ch in word if unicodedata.category(ch)[0] in "LM"]
+        if not kinds:
+            continue
+        latin_after = any(a != "latin" and b == "latin" for a, b in zip(kinds, kinds[1:]))
+        english = len(kinds) >= 3 and set(kinds) == {"latin"} and word.islower()
+        doubled = any(a == b and unicodedata.category(a) == "Mn" for a, b in zip(word, word[1:]))
+        if (latin_after or english or doubled) and word not in found:
+            found.append(word)
+    return found
+
+
 def _answer(raw: str) -> dict:
     """The model's whole JSON object (the card's keys are not part of the Bite format)."""
     from app.output import parse_json_object
@@ -315,8 +351,13 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
     def card_words(answer: dict) -> str:
         return " ".join(_words(answer.get(k)) for k in card)
 
-    def bad(headline: str, summary: str, answer: dict) -> bool:
-        return bool(wrong(summary) or wrong(headline) or stray(headline, summary, card_words(answer)))
+    def odd(headline: str, summary: str, answer: dict) -> list[str]:
+        return odd_words(f"{headline}\n{summary}\n{card_words(answer)}", target.script)
+
+    def problems(headline: str, summary: str, answer: dict) -> int:
+        """0 for a good answer; the wrong language outweighs a few odd words."""
+        return (10 if wrong(summary) or wrong(headline) else 0) \
+            + len(stray(headline, summary, card_words(answer))) + len(odd(headline, summary, answer))
 
     completions: list[Completion] = []
     attempts, reason = 0, None
@@ -353,16 +394,21 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
             raise SummaryFailed(code, e.message) from None
         hashtags = normalize_hashtags(out.hashtags or [], limit=MAX_HASHTAGS) if tags_in else []
         answer = _answer(completion.text) if card else {}
-        if bad(headline, summary, answer) and language_left > 0:
+        if problems(headline, summary, answer) and language_left > 0:
             # Start again from the request with a reminder, not as a follow-up: the model
             # tends to repeat a wrong answer it can see (see the Hinglish retry in summarizer).
+            # The reminder names the words that were not words of the language.
             language_left -= 1
             best = best or (headline, summary, hashtags, answer)
             reason = "wrong_language"
-            messages = [system, {"role": "user", "content": request + "\n\n"
-                                 + s.prompts.translate_fix.format(**names)}]
+            fix = s.prompts.translate_fix.format(**names)
+            words = odd(headline, summary, answer)
+            if words and s.prompts.translate_words:
+                fix += "\n" + s.prompts.translate_words.format(
+                    words=", ".join(f'"{w}"' for w in words[:8]), **names)
+            messages = [system, {"role": "user", "content": request + "\n\n" + fix}]
             continue
-        if best is not None and bad(headline, summary, answer) and not bad(*best[:2], best[3]):
+        if best is not None and problems(headline, summary, answer) > problems(*best[:2], best[3]):
             headline, summary, hashtags, answer = best
         break
 
@@ -385,6 +431,9 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
         others = stray(headline, summary, card_texts(card_fields(layout)) if card else "")
         if others:
             warnings.append({"Code": "script_mismatch", "Values": [target.script, others[0]]})
+    words = odd_words(f"{headline}\n{summary}\n{card_texts(card_fields(layout)) if card else ''}", target.script)
+    if words:
+        warnings.append({"Code": "untranslated_words", "Values": words})
     if cut.how != "none":
         warnings.append({"Code": "summary_cut", "Values": [cut.how]})
 

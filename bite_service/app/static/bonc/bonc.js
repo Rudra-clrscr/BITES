@@ -2121,6 +2121,7 @@ const WARNING_WORDS = {
   script_mismatch: () => `<b>Different language:</b> this summary is not in the same script as your article.`,
   language_mismatch: () => `<b>Different language:</b> your post is in Hinglish but this summary is in English.`,
   number_left_out: (v) => `<b>Check these numbers:</b> ${v.map(esc).join(", ")} ${v.length > 1 ? "are" : "is"} in the original but not in the translation.`,
+  untranslated_words: (v) => `<b>Check these words:</b> ${v.map(esc).join(", ")}. They don't look translated.`,
   summary_cut: () => `<b>We shortened the ending</b> to fit ${LIMITS.max} characters. Make sure it still reads well.`,
   headline_cut: () => `<b>Your title was shortened</b> to fit ${LIMITS.headline} characters. Check it still reads well.`,
   model_stopped_early: () => `<b>The ending was cut off</b>, so we removed the unfinished sentence.`,

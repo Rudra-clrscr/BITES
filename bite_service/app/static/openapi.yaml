@@ -727,7 +727,11 @@ paths:
         structure (the same bullet points), its names and figures, and the Bite limits.
         Warnings: `number_not_in_source` (a figure the original does not have),
         `number_left_out` (a figure of the original that is missing), `script_mismatch` /
-        `language_mismatch` (still not in the language asked for), `summary_cut`.
+        `language_mismatch` (still not in the language asked for), `untranslated_words` (words
+        that are not words of the language: half in English letters such as "मार्केट पULSE",
+        an everyday English word such as "bulbs", or a sign written twice; `Values` are the words,
+        as written; names and abbreviations such as GreenPack and LED are fine), `summary_cut`.
+        A translation with such words is asked for once more, naming them, before it is returned.
 
         Send the Bite's `Layout` too and its card is translated with it, in the same call: the tag,
         the callout, the comparison and the steps come back in `Result.Layout`.
@@ -2270,7 +2274,7 @@ components:
       properties:
         Code:
           type: string
-          enum: [number_not_in_source, number_left_out, script_mismatch, language_mismatch, summary_cut, headline_cut, model_stopped_early, input_truncated, facts_left_out]
+          enum: [number_not_in_source, number_left_out, script_mismatch, language_mismatch, untranslated_words, summary_cut, headline_cut, model_stopped_early, input_truncated, facts_left_out]
         Values: {type: array, items: {type: string}}
 
     Measurement:

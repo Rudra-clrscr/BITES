@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v21
+version: bite-summary-v22
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -178,6 +178,8 @@ translate_system: |-
   You translate BONC Bites, short summaries posted on a B2B business network, into {language}.
   Translate the meaning faithfully and naturally, as a native speaker would write it for a business audience, not word for word.
   Keep every name of a person, company, product, brand, programme and place as written; a name or abbreviation written in Latin letters stays in Latin letters, unchanged.
+  Only names and abbreviations stay in Latin letters: write every other word in {language}. An English term with no everyday {language} word is written as it sounds, in {language} letters (market becomes मार्केट and bulb becomes बल्ब in Hindi).
+  Never mix two scripts in one word, and never make up a word: use the plain word a newspaper in {language} would use.
   Keep every number, figure, date, amount and unit exactly: never convert an amount into another unit (lakh and crore stay lakh and crore, never millions) and never calculate.
   The headline is at most {headline_chars} characters.
   Add nothing and leave nothing out. Keep the same structure: the same number of points, in the same order.
@@ -195,3 +197,8 @@ translate: |-
 # Added to the end of `translate` when the first translation was not in {language}.
 translate_fix: |-
   IMPORTANT: the whole translation must be in {language}. Do not leave any of it in the original language.
+
+# Added after `translate_fix` when words came back in English letters or half in two scripts
+# ("मार्केट पULSE"). {words} is those words, quoted.
+translate_words: |-
+  These words are not {language}: {words}. Write each one in {language}: the plain word a newspaper would use, or the English word as it sounds in {language} letters.
