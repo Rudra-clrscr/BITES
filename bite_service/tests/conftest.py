@@ -16,6 +16,7 @@ def _ignore_developer_env(monkeypatch):
                  "BONC_BACKEND_URL",
                  "BITE_DB_SERVER", "BITE_DB_PORT", "BITE_DB_NAME", "BITE_DB_USER", "BITE_DB_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("TRANSLATE_MODEL", raising=False)
 
 
 @pytest.fixture(autouse=True)

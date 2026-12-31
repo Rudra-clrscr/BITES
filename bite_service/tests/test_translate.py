@@ -259,6 +259,121 @@ def test_a_word_left_in_english_is_asked_again_by_name():
     assert {"Code": "untranslated_words", "Values": ["पULSE"]} in r.Warnings
 
 
+# -- the translation model (Hy-MT3): numbered lines, not JSON -----------------------------------
+
+HY_LINES = ["1. पुणे में GreenPack का प्लांट", "2. GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला।",
+            "3. इसमें 120 लोग काम करते हैं।", "4. यह रोज़ 4.5 टन बनाता है।", "5. प्लेबुक।",
+            "6. मार्च 2026 से 120 लोग", "7. प्लांट खोलें", "8. पुणे, मार्च 2026", "9. भर्ती करें",
+            "10. GreenPack", "11. कंपोस्टेबल पैकेजिंग"]
+
+
+def translator_on(s):
+    from app.config import TranslatorSettings
+    s.settings.translator = TranslatorSettings(model="bonc-translate")
+
+
+def ask_steps(s):
+    return translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                         hashtags=("#GreenPack", "#CompostablePackaging"), layout=STEPS_LAYOUT))
+
+
+def test_the_translation_model_gets_numbered_lines_and_its_lines_make_the_answer():
+    s, client = summarizer(["\n".join(HY_LINES)])
+    translator_on(s)
+    r = ask_steps(s)
+    assert client.models == ["bonc-translate"] and client.schemas == [None]     # its own model, no JSON
+    prompt = client.calls[0][-1]["content"]
+    assert "into Hindi" in prompt and "\n5. Playbook\n" in prompt and "\n9. Hire\n" in prompt
+    assert "10. GreenPack" in prompt and "11. Compostable Packaging" in prompt   # a name stays one word
+    assert r.Headline == "पुणे में GreenPack का प्लांट" and r.Summary.count("•") == 3
+    assert r.Layout["Tag"] == "प्लेबुक"          # the "।" it put after a label is taken off
+    assert r.Layout["Steps"] == [{"Title": "प्लांट खोलें", "Text": "पुणे, मार्च 2026"}, {"Title": "भर्ती करें", "Text": ""}]
+    assert r.Hashtags == ["#GreenPack", "#कंपोस्टेबलपैकेजिंग"]
+    assert r.Model == "BONC B&G AI Translate" and r.Warnings == [] and r.Attempts == 1
+
+
+def test_a_french_thousands_space_is_one_figure():
+    from app.translate import _number_warnings
+    assert _number_warnings("about Rs 2,500 a set, down from Rs 6,000", "environ 2\u202f500 roupies, contre 6 000") == []
+
+
+def test_figures_are_read_the_way_the_language_writes_them():
+    from app.translate import _number_warnings
+    # Danish and German: a dot groups thousands, a comma is the decimal point
+    assert _number_warnings("Rs 2,500 a set, 4.5 tonnes", "2.500 Rs pr. sæt, 4,5 tons", "da") == []
+    assert _number_warnings("Rs 2,500 a set, 4.5 tonnes", "2.500 Rs je Satz, 4,5 Tonnen", "de") == []
+    # an English-style figure left as it was still reads the same
+    assert _number_warnings("Rs 2,500 a set", "Rs 2,500 pr. sæt", "da") == []
+    # Hindi keeps the English way: 2.500 there is not 2,500
+    assert _number_warnings("Rs 2,500 a set", "2.500 रुपये", "hi") != []
+
+
+def test_an_abbreviation_hashtag_is_kept_and_not_sent():
+    from app.translate import _pieces
+    pieces = _pieces({"headline": "LED for cars", "hashtags": ["#LED", "#FY26", "#CarLighting"]})
+    assert [t for _, t in pieces] == ["LED for cars", "Car Lighting"]
+
+
+def test_lines_missing_are_asked_again_then_the_translation_fails():
+    s, client = summarizer(["\n".join(HY_LINES[:6]), "\n".join(HY_LINES)])
+    translator_on(s)
+    assert ask_steps(s).Layout["Tag"] == "प्लेबुक" and client.models == ["bonc-translate"] * 2
+    # still missing: no other model is asked
+    s, client = summarizer(["\n".join(HY_LINES[:6]), "\n".join(HY_LINES[:9]), "never asked"])
+    translator_on(s)
+    with pytest.raises(SummaryFailed) as e:
+        ask_steps(s)
+    assert e.value.code == "invalid_output" and client.models == ["bonc-translate"] * 2
+
+
+def test_an_error_of_the_translation_model_is_the_translations():
+    from app.llm import LlmError
+    s, client = summarizer([LlmError("bad_response", "model server answered 404"), "never asked"])
+    translator_on(s)
+    with pytest.raises(LlmError):
+        ask_steps(s)
+    assert client.models == ["bonc-translate"]
+
+
+def test_every_language_but_hinglish_goes_to_it():
+    kannada = "\n".join(f"{i}. ಸಾಲು {i}" for i in range(1, 5))
+    s, client = summarizer([kannada])
+    translator_on(s)
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="kn"))
+    assert client.models == ["bonc-translate"] and "into Kannada" in client.calls[0][-1]["content"]
+    # Hinglish: the Bite model, with its JSON prompt
+    s, client = summarizer([json.dumps({"headline": "Pune mein GreenPack ka plant",
+                                        "points": ["GreenPack ne Pune mein plant khola.", "Isme 120 log kaam karte hain.",
+                                                   "Yeh roz 4.5 tonne banata hai."]})])
+    translator_on(s)
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi-Latn"))
+    assert client.models == [None] and client.schemas[0] is not None and r.Model == "BONC B&G AI"
+
+
+def test_the_service_needs_a_translation_model(monkeypatch, tmp_path):
+    import yaml
+    from app.config import DEFAULT_SETTINGS
+    raw = yaml.safe_load(DEFAULT_SETTINGS.read_text(encoding="utf-8"))
+    assert Settings.load().translator.model == "bonc-translate"
+    raw["translator"]["model"] = ""
+    path = tmp_path / "settings.yaml"
+    path.write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(ValueError, match="translator.model"):
+        Settings.load(path)
+    monkeypatch.setenv("TRANSLATE_MODEL", "other-translate")
+    assert Settings.load(path).translator.model == "other-translate"
+
+
+def test_its_odd_words_are_asked_of_it_again():
+    pulse = [*HY_LINES[:4], "5. मार्केट पULSE", *HY_LINES[5:]]
+    s, client = summarizer(["\n".join(pulse), "\n".join(HY_LINES)])
+    translator_on(s)
+    s.settings.retries.language = 1
+    r = ask_steps(s)
+    assert client.models == ["bonc-translate", "bonc-translate"]
+    assert r.Layout["Tag"] == "प्लेबुक" and r.Attempts == 2 and r.Warnings == []
+
+
 def test_a_piece_the_model_left_out_keeps_its_words_and_no_layout_is_none():
     s, _ = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, "tag": "",
                                    "callout": "मार्च 2026 से 120 लोग", "steps": [{"title": "", "text": "x"}]})])

@@ -142,6 +142,22 @@ other copy's containers.
 - `deploy/bite.Modelfile`, which sets the sampling for Bites,
 - this server's `OLLAMA_NUM_THREAD` and `OLLAMA_NUM_CTX`.
 
+It then builds the translation model, BONC B&G AI Translate, under `bonc-translate`
+(`TRANSLATE_MODEL`): Tencent Hy-MT3 1.8B (`TRANSLATE_BASE_MODEL`, Apache 2.0, 1.35 GB, 102
+languages), a model made only to translate, with `deploy/translate.Modelfile` and the same thread
+count. It makes every translation but Hinglish, which BONC B&G AI writes (Hy-MT3 writes Hindi only
+in Devanagari). There is no fallback: if it is missing or fails, the translation fails, so
+`model.sh` stops if it cannot build it, and the API does not start without `TRANSLATE_MODEL`.
+On 4 CPU threads (31 Dec 2026) a Bite and its card took 16-17 s into Hindi, 10 s into Danish, and
+29-42 s into Kannada, Punjabi, Odia and Malayalam (more tokens per word); BONC B&G AI (q4_K_M)
+took 40-77 s into Hindi, with far more wrong words.
+
+Both models use `OLLAMA_NUM_THREAD` threads. Each copy runs one job at a time, but staging and
+production share this Ollama: a staging Bite and a production translation can now run at the same
+time (two different models), 4 + 4 threads next to BONC_Legal's 4. If that slows the box, set
+`OLLAMA_MAX_LOADED_MODELS=1` on the Ollama container: one model at a time, at the cost of loading
+the other (a few seconds) when it is next asked for.
+
 The thread count and context size live in the model because the OpenAI-compatible endpoint
 the API uses can't take them per request. `setup.sh` and `update.sh` run it. Run it by hand
 after changing those two settings:
@@ -222,6 +238,7 @@ sudo ufw allow from <DOTNET_SERVER_IP> to any port 443 proto tcp
 | `_common.sh` | Shared by the scripts: reads `deploy/.env`, picks staging or production |
 | `model.sh` | Pulls the base model and builds BONC B&G AI (`bonc-bg-ai`) |
 | `bite.Modelfile` | The Bite model's settings |
+| `translate.Modelfile` | The translation model's settings and its chat template |
 | `bench.sh` | Thread-count benchmark |
 | `nginx-bonc-bite.conf` | nginx site template (setup.sh fills it in) |
 | `gunicorn.conf.py` | API process settings: exactly one worker (the job queue is in-process) |

@@ -45,7 +45,8 @@ OnDelta = Callable[[str], None]
 class LlmClient(Protocol):
     def complete(self, messages: list[dict], *, schema: dict | None, on_delta: OnDelta | None = None,
                  cancel: threading.Event | None = None, max_tokens: int | None = None,
-                 presence_penalty: float | None = None) -> Completion: ...
+                 presence_penalty: float | None = None, model: str | None = None,
+                 temperature: float | None = None, extra_body: dict | None = None) -> Completion: ...
 
     def health(self) -> tuple[bool, str]: ...
 
@@ -110,21 +111,25 @@ class LlamaServerClient:
         return False, f"status {r.status_code}"
 
     def complete(self, messages, *, schema=None, on_delta=None, cancel=None,
-                 max_tokens=None, presence_penalty=None) -> Completion:
+                 max_tokens=None, presence_penalty=None, model=None, temperature=None,
+                 extra_body=None) -> Completion:
         """`max_tokens` overrides the client's cap for this one request; `presence_penalty`
-        is sent for this one request only (else the model's own setting applies)."""
+        is sent for this one request only (else the model's own setting applies). `model`,
+        `temperature` and `extra_body` replace the client's own for this one request: the
+        translation model (app/translate.py) is another model on the same server, and the
+        Bite model's extra fields (its thinking switch) are not for it."""
         body = {
             "messages": messages,
             "stream": True,
-            "temperature": self.temperature,
+            "temperature": self.temperature if temperature is None else temperature,
             "max_tokens": max_tokens or self.max_tokens,
             "stream_options": {"include_usage": True},
-            **self.extra_body,
+            **(self.extra_body if extra_body is None else extra_body),
         }
         if presence_penalty is not None:
             body["presence_penalty"] = presence_penalty
-        if self.model:
-            body["model"] = self.model
+        if model or self.model:
+            body["model"] = model or self.model
         if schema is not None:
             body["response_format"] = {"type": "json_schema",
                                        "json_schema": {"name": "bite", "strict": True, "schema": schema}}
@@ -208,13 +213,16 @@ class ScriptedClient:
         self.schemas: list[dict | None] = []
         self.max_tokens: list[int | None] = []
         self.presence_penalties: list = []
+        self.models: list[str | None] = []   # the model each request named (None: the client's own)
 
     def health(self):
         return (True, "ok") if self.healthy else (False, "scripted: down")
 
     def complete(self, messages, *, schema=None, on_delta=None, cancel=None,
-                 max_tokens=None, presence_penalty=None) -> Completion:
+                 max_tokens=None, presence_penalty=None, model=None, temperature=None,
+                 extra_body=None) -> Completion:
         self.calls.append(messages)
+        self.models.append(model)
         self.schemas.append(schema)
         self.max_tokens.append(max_tokens)
         self.presence_penalties.append(presence_penalty)

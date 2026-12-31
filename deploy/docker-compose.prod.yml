@@ -22,6 +22,7 @@ services:
     environment:
       LLM_BASE_URL: ${LLM_BASE_URL:-http://bonc-bite-ollama-1:11434}
       LLM_MODEL: ${BITE_MODEL:-bonc-bg-ai}
+      TRANSLATE_MODEL: ${TRANSLATE_MODEL:-bonc-translate}
       SERVICE_TOKEN: ${SERVICE_TOKEN:-}
       DEMO_PAGE: "0"
       GUNICORN_BIND: 0.0.0.0:8090

@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v22
+version: bite-summary-v23
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -202,3 +202,14 @@ translate_fix: |-
 # ("मार्केट पULSE"). {words} is those words, quoted.
 translate_words: |-
   These words are not {language}: {words}. Write each one in {language}: the plain word a newspaper would use, or the English word as it sounds in {language} letters.
+
+# The TRANSLATION MODEL's prompt (translator in config/settings.yaml): Tencent's own wording for
+# Hy-MT3 ("only output the translated result without any additional explanation"), with the Bite's
+# pieces as numbered lines in one request, so each piece is translated with the others around it.
+# Asked one at a time, short pieces lost their meaning: "Lasts the life of the car" came back as
+# "reduces the car's life" and "Market pulse" as "market radio" in Tamil (31 Dec 2026).
+# {language} is the language's English name ("Hindi"); {text} the numbered lines.
+translator: |-
+  Translate the following text into {language}. It is a short business post: a headline, its points, and the labels of its card. Each numbered line is one piece: keep the same numbers, one line each. Note that you should only output the translated result without any additional explanation:
+
+  {text}

@@ -24,10 +24,20 @@ the five labels the apps know ("Key metric", "Highlight", "Takeaway", "Key shift
 are keys - a "Takeaway" callout goes with the key points - and the app shows them in its own
 words. An author's own label is translated.
 
+THE TRANSLATION MODEL (31 Dec 2026). Translations are made by a model made only to translate
+(Tencent Hy-MT3 1.8B, `translator` in config/settings.yaml), not by the Bite model: better words and
+2-4x faster on the server's CPU. It does not write JSON, so the pieces above go to it as numbered
+lines (`_pieces`), and its lines are put back into the same JSON answer the Bite model would give
+(`_translator_answer`): every check after that is the same. There is no fallback: if it fails, or
+its answer still has lines missing after the `invalid_output` retry, the translation fails. Only
+Hinglish (`translator.bite_model_languages`) is translated by the Bite model, with the JSON prompt:
+Hy-MT3 writes Hindi only in Devanagari.
+
 Only languages in app/language.LANGUAGES can be asked for: those are the ones the checks know.
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 import threading
@@ -264,6 +274,104 @@ def odd_words(text: str, script: str) -> list[str]:
     return found
 
 
+# -- the translation model -------------------------------------------------------------------
+
+_NUMBERED = re.compile(r"^\s*(\d+)\s*[.)]\s?(.*?)\s*$", re.M)
+_END = ".!?।॥。！？؟"
+
+
+def _hashtag_words(tag: str) -> str:
+    """#CarLighting -> "Car Lighting": words to translate, not one made-up word."""
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])", " ", tag.lstrip("#"))
+    return words.replace("_", " ").strip()
+
+
+def _pieces(payload: dict) -> list[tuple[tuple, str]]:
+    """Every text of the request as (where it goes, its text), a line of a text on its own: what
+    goes to the translation model as numbered lines. An empty text is not sent and stays empty."""
+    out: list[tuple[tuple, str]] = []
+    # A hashtag that is a name in the Bite (#GreenPack, "GreenPack opened...") goes as that name,
+    # not as words to translate ("Green Pack" would come back as "green pack" in Hindi).
+    names = " ".join(_words(v) for k, v in payload.items() if k != "hashtags")
+
+    def add(path: tuple, value) -> None:
+        if isinstance(value, str):
+            for j, line in enumerate(value.split("\n")):
+                if line.strip():
+                    out.append(((*path, j), line.strip()))
+
+    for key, value in payload.items():
+        if key == "hashtags":
+            for i, tag in enumerate(value):
+                word = tag.lstrip("#")
+                if word.upper() == word:
+                    continue          # an abbreviation (#LED, #FY26) is kept as written: "#एलईडी"
+                add((key, i), word if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", names) else _hashtag_words(tag))
+        elif isinstance(value, list):
+            for i, item in enumerate(value):
+                if isinstance(item, dict):
+                    for sub in ("title", "text"):
+                        add((key, i, sub), item.get(sub) or "")
+                else:
+                    add((key, i), item)
+        else:
+            add((key,), value)
+    return out
+
+
+def _line(source: str, translated: str) -> str:
+    """A translated line as the source has it: no quotes or full stop it did not have (the model
+    ends a label such as "Market pulse" with "।")."""
+    t = translated.strip()
+    if len(t) > 1 and t[0] in "\"'\u201c\u2018«" and t[-1] in "\"'\u201d\u2019»" and source[:1] not in "\"'\u201c\u2018«":
+        t = t[1:-1].strip()
+    if source and source[-1] not in _END:
+        t = t.rstrip(_END).rstrip()
+    return t
+
+
+def _rebuild(payload: dict, pieces: list[tuple[tuple, str]], lines: list[str]) -> dict:
+    """The JSON answer the Bite model would give: `payload` with each piece's translated line."""
+    answer = copy.deepcopy(payload)
+    texts: dict[tuple, list[str]] = {}
+    for (path, source), line in zip(pieces, lines):
+        where, j = path[:-1], path[-1]
+        if where not in texts:
+            holder = answer
+            for k in where[:-1]:
+                holder = holder[k]
+            texts[where] = [""] * len((holder[where[-1]] or "").split("\n"))
+        texts[where][j] = _line(source, line)
+    for where, value in texts.items():
+        holder = answer
+        for k in where[:-1]:
+            holder = holder[k]
+        text = "\n".join(v for v in value if v)
+        if where[0] == "hashtags":
+            text = "#" + "".join(ch for ch in text if unicodedata.category(ch)[0] not in "PZS")
+        holder[where[-1]] = text
+    return answer
+
+
+def _translator_answer(s: "Summarizer", payload: dict, target, cancel) -> Completion:
+    """The translation model's translation of `payload`, as a Completion whose text is the JSON
+    answer (`_rebuild`). OutputError when a line is missing; LlmError from the model server."""
+    t = s.settings.translator
+    pieces = _pieces(payload)
+    text = "\n".join(f"{i}. {line}" for i, (_, line) in enumerate(pieces, 1))
+    prompt = s.prompts.translator.format(language=target.name, text=text)
+    c = s.client.complete([{"role": "user", "content": prompt}], schema=None, cancel=cancel,
+                          max_tokens=t.max_tokens, model=t.model, temperature=t.temperature, extra_body={})
+    got: dict[int, str] = {}
+    for m in _NUMBERED.finditer(c.text or ""):
+        got.setdefault(int(m.group(1)), m.group(2))
+    missing = [i for i in range(1, len(pieces) + 1) if not got.get(i, "").strip()]
+    if missing:
+        raise OutputError("missing_field", f"the translation model left out line(s) {missing}")
+    answer = _rebuild(payload, pieces, [got[i] for i in range(1, len(pieces) + 1)])
+    return replace(c, text=json.dumps(answer, ensure_ascii=False))
+
+
 def _answer(raw: str) -> dict:
     """The model's whole JSON object (the card's keys are not part of the Bite format)."""
     from app.output import parse_json_object
@@ -271,10 +379,22 @@ def _answer(raw: str) -> dict:
     return parse_json_object(raw)
 
 
-def _number_warnings(original: str, translated: str) -> list[dict]:
-    """Figures the translation added, and figures of the original it does not have."""
+# A thousands space as French and German write it ("2 500", often a no-break space): one figure.
+_GROUP_SPACE = re.compile(r"(?<=\d)[ \u00a0\u202f\u2009](?=\d{3}(?!\d))")
+# Languages that write 2,500.5 as 2.500,5: the dot groups thousands, the comma is the decimal point.
+DECIMAL_COMMA = {"es", "fr", "de", "nl", "da", "it", "af"}
+_GROUP_DOT = re.compile(r"(?<=\d)\.(?=\d{3}(?!\d))")
+_DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d)|\d{4,})")
+
+
+def _number_warnings(original: str, translated: str, target: str = "") -> list[dict]:
+    """Figures the translation added, and figures of the original it does not have. `target`: the
+    translation's language, whose way of writing figures is read (Danish "2.500" is 2,500)."""
     from app.summarizer import numbers_not_in_source
 
+    original, translated = _GROUP_SPACE.sub("", original), _GROUP_SPACE.sub("", translated)
+    if target in DECIMAL_COMMA:
+        translated = _DECIMAL_COMMA.sub(".", _GROUP_DOT.sub("", translated))
     warnings = []
     added = numbers_not_in_source(translated, original)
     if added:
@@ -359,10 +479,28 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
         return (10 if wrong(summary) or wrong(headline) else 0) \
             + len(stray(headline, summary, card_words(answer))) + len(odd(headline, summary, answer))
 
+    tr = s.settings.translator
+    translator = bool(tr.model) and target.code not in tr.bite_model_languages \
+        and source.code not in tr.bite_model_languages
+
+    def ask(on_delta) -> tuple[Completion, bool]:
+        """An answer, and whether the translation model made it. Its errors are the translation's:
+        an LlmError as it is, lines still missing after the retry as `invalid_output`."""
+        if not translator:
+            return s.client.complete(messages, schema=schema, on_delta=on_delta, cancel=cancel), False
+        for left in range(retries.invalid_output, -1, -1):
+            try:
+                return _translator_answer(s, payload, target, cancel), True
+            except OutputError as e:
+                if left == 0:
+                    raise SummaryFailed("invalid_output", e.message) from None
+        raise AssertionError("unreachable")
+
     completions: list[Completion] = []
     attempts, reason = 0, None
     invalid_left, language_left = retries.invalid_output, retries.language
     best = None            # (headline, summary, hashtags, answer) of an answer in the wrong language
+    by_translator = False  # the answer kept was the translation model's
     while True:
         attempts += 1
         if attempts > 1:
@@ -374,7 +512,7 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
                 if name in ("headline", "summary"):
                     emit(name, {"Delta": delta})
 
-        completion = s.client.complete(messages, schema=schema, on_delta=on_delta, cancel=cancel)
+        completion, made = ask(on_delta)
         completions.append(completion)
         try:
             out = parse(completion.text, fmt)
@@ -382,13 +520,17 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
             summary = s._compose(out.parts, fmt)
             if not summary:
                 raise OutputError("empty_field", "the model returned an empty translation")
+            if made:
+                # not streamed as it was written (numbered lines): sent whole once it is read
+                emit("headline", {"Delta": headline})
+                emit("summary", {"Delta": summary})
         except OutputError as e:
             if invalid_left > 0:
                 invalid_left -= 1
                 reason = "invalid_output"
                 continue
             if best is not None:
-                headline, summary, hashtags, answer = best
+                headline, summary, hashtags, answer, by_translator = best
                 break
             code = "empty_summary" if e.code == "empty_field" else "invalid_output"
             raise SummaryFailed(code, e.message) from None
@@ -399,7 +541,7 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
             # tends to repeat a wrong answer it can see (see the Hinglish retry in summarizer).
             # The reminder names the words that were not words of the language.
             language_left -= 1
-            best = best or (headline, summary, hashtags, answer)
+            best = best or (headline, summary, hashtags, answer, made)
             reason = "wrong_language"
             fix = s.prompts.translate_fix.format(**names)
             words = odd(headline, summary, answer)
@@ -408,8 +550,9 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
                     words=", ".join(f'"{w}"' for w in words[:8]), **names)
             messages = [system, {"role": "user", "content": request + "\n\n" + fix}]
             continue
+        by_translator = made
         if best is not None and problems(headline, summary, answer) > problems(*best[:2], best[3]):
-            headline, summary, hashtags, answer = best
+            headline, summary, hashtags, answer, by_translator = best
         break
 
     layout = translated_layout(req.layout, card, answer) if card else req.layout
@@ -418,7 +561,7 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
     headline = s._cut(headline or req.headline, lim.headline_max_chars).text
 
     warnings: list[dict] = _number_warnings(original, f"{headline} {summary} {card_texts(card_fields(layout))}"
-                                            if card else f"{headline} {summary}")
+                                            if card else f"{headline} {summary}", target.code)
     for text in (summary, headline):
         why = wrong(text)
         if why == "script":
@@ -447,7 +590,7 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
         ReadTimeSec=read_time_sec(summary, words_per_minute=rt.words_per_minute,
                                   step_sec=rt.step_sec, minimum_sec=rt.minimum_sec),
         Script=script_of(summary), Attempts=attempts, Cut=cut.how, Format=fmt.id, Warnings=warnings,
-        Model=s.settings.llm.name, PromptVersion=s.prompts.version, Layout=layout,
+        Model=tr.name if by_translator else s.settings.llm.name, PromptVersion=s.prompts.version, Layout=layout,
         Timing={"TtftMs": completions[0].ttft_ms, "TotalMs": sum(c.total_ms or 0 for c in completions),
                 "PromptTokens": completions[0].prompt_tokens,
                 "CompletionTokens": sum(c.completion_tokens or 0 for c in completions) or None},
