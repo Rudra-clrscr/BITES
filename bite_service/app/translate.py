@@ -29,9 +29,13 @@ THE TRANSLATION MODEL (31 Dec 2026). Translations are made by a model made only 
 2-4x faster on the server's CPU. It does not write JSON, so the pieces above go to it as numbered
 lines (`_pieces`), and its lines are put back into the same JSON answer the Bite model would give
 (`_translator_answer`): every check after that is the same. There is no fallback: if it fails, or
-its answer still has lines missing after the `invalid_output` retry, the translation fails. Only
-Hinglish (`translator.bite_model_languages`) is translated by the Bite model, with the JSON prompt:
-Hy-MT3 writes Hindi only in Devanagari.
+its answer still has lines missing after the `invalid_output` retry, the translation fails.
+
+HINGLISH. Hy-MT3 writes Hindi only in Devanagari. Into Hinglish, it writes everyday business Hindi
+that keeps English words (prompt `translator_hinglish`), and app/hinglish.py writes that in Latin
+letters, the English words with their English spelling; a Bite in Hindi needs no model at all, only
+app/hinglish.py. Out of Hinglish (`translator.bite_model_sources`) the Bite model translates, with
+the JSON prompt: Hy-MT3 misread Hinglish ("packaging banati hai", makes, as "has banned").
 
 Only languages in app/language.LANGUAGES can be asked for: those are the ones the checks know.
 """
@@ -49,6 +53,7 @@ from app.bite_card import (CALLOUT_LABEL_MAX, CALLOUT_LABELS, CALLOUT_MAX, ITEM_
                             STEP_TEXT_MAX, STEP_TITLE_MAX, TAG_MAX, clip)
 from app.facts import numbers as _numbers
 from app.formats import BULLET, get_format
+from app.hinglish import Vocabulary, to_hinglish
 from app.hashtags import MAX_HASHTAGS
 from app.hashtags import normalize as normalize_hashtags
 from app.language import LANGUAGES, Detected, lacks_hindi, resolve, wrong_language
@@ -304,7 +309,7 @@ def _pieces(payload: dict) -> list[tuple[tuple, str]]:
         if key == "hashtags":
             for i, tag in enumerate(value):
                 word = tag.lstrip("#")
-                if word.upper() == word:
+                if word.isascii() and word.upper() == word:
                     continue          # an abbreviation (#LED, #FY26) is kept as written: "#एलईडी"
                 add((key, i), word if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", names) else _hashtag_words(tag))
         elif isinstance(value, list):
@@ -348,18 +353,28 @@ def _rebuild(payload: dict, pieces: list[tuple[tuple, str]], lines: list[str]) -
             holder = holder[k]
         text = "\n".join(v for v in value if v)
         if where[0] == "hashtags":
+            # #CarRoshni, not #carroshni: each word starts with a capital where letters have them
+            text = "".join(w[:1].upper() + w[1:] for w in text.split())
             text = "#" + "".join(ch for ch in text if unicodedata.category(ch)[0] not in "PZS")
         holder[where[-1]] = text
     return answer
 
 
-def _translator_answer(s: "Summarizer", payload: dict, target, cancel) -> Completion:
+def _translator_answer(s: "Summarizer", payload: dict, target, cancel, source: str | None = None) -> Completion:
     """The translation model's translation of `payload`, as a Completion whose text is the JSON
-    answer (`_rebuild`). OutputError when a line is missing; LlmError from the model server."""
+    answer (`_rebuild`). OutputError when a line is missing; LlmError from the model server.
+    Into Hinglish its everyday Hindi is written in Latin letters (app/hinglish.py); a Bite in
+    Hindi (`source` "hi") is only written in Latin letters, with no model."""
     t = s.settings.translator
     pieces = _pieces(payload)
+    hinglish = target.code == "hi-Latn"
+    if hinglish and source == "hi":
+        vocab = Vocabulary("\n".join(line for _, line in pieces))
+        answer = _rebuild(payload, pieces, [to_hinglish(line, vocab) for _, line in pieces])
+        return Completion(text=json.dumps(answer, ensure_ascii=False), finish_reason="stop", ttft_ms=0, total_ms=0)
     text = "\n".join(f"{i}. {line}" for i, (_, line) in enumerate(pieces, 1))
-    prompt = s.prompts.translator.format(language=target.name, text=text)
+    prompt = (s.prompts.translator_hinglish.format(text=text) if hinglish
+              else s.prompts.translator.format(language=target.name, text=text))
     c = s.client.complete([{"role": "user", "content": prompt}], schema=None, cancel=cancel,
                           max_tokens=t.max_tokens, model=t.model, temperature=t.temperature, extra_body={})
     got: dict[int, str] = {}
@@ -368,7 +383,11 @@ def _translator_answer(s: "Summarizer", payload: dict, target, cancel) -> Comple
     missing = [i for i in range(1, len(pieces) + 1) if not got.get(i, "").strip()]
     if missing:
         raise OutputError("missing_field", f"the translation model left out line(s) {missing}")
-    answer = _rebuild(payload, pieces, [got[i] for i in range(1, len(pieces) + 1)])
+    lines = [got[i] for i in range(1, len(pieces) + 1)]
+    if hinglish:
+        vocab = Vocabulary("\n".join(line for _, line in pieces))
+        lines = [to_hinglish(line, vocab) for line in lines]
+    answer = _rebuild(payload, pieces, lines)
     return replace(c, text=json.dumps(answer, ensure_ascii=False))
 
 
@@ -418,23 +437,6 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
     if source.code == target.code:
         raise SummaryFailed("same_language", f"the Bite is already in {target.name}")
 
-    if target.code == "hi-Latn" and source.code == "hi":
-        # Hindi in Devanagari into Hinglish is the same language in other letters, and the 2B
-        # model cannot do that: asked to, it copied the Devanagari or wrote Vietnamese (3 runs
-        # of 3). Hindi into English and English into Hinglish it does well: go through English.
-        english = translate(s, replace(req, target="en", source="hi"), cancel=cancel)
-        result = translate(s, replace(req, headline=english.Headline, summary=english.Summary,
-                                      hashtags=tuple(english.Hashtags), source="en", layout=english.Layout),
-                           on_event, cancel)
-        # Measured against the Hindi original, not the English in between.
-        warnings = [w for w in result.Warnings if w["Code"] not in ("number_not_in_source", "number_left_out")]
-        warnings += _number_warnings(f"{req.headline}\n{req.summary} {card_texts(card_fields(req.layout))}",
-                                     f"{result.Headline} {result.Summary} {card_texts(card_fields(result.Layout))}")
-        return replace(result, SourceLanguage=source.code, SourceLanguageName=source.name,
-                       Attempts=english.Attempts + result.Attempts, Warnings=warnings,
-                       Timing={**result.Timing, "TotalMs": (english.Timing.get("TotalMs") or 0)
-                               + (result.Timing.get("TotalMs") or 0)})
-
     fmt_id, fields = structure(req.summary)
     fmt = get_format(fmt_id)
     tags_in = list(req.hashtags)[:MAX_HASHTAGS]
@@ -480,8 +482,7 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
             + len(stray(headline, summary, card_words(answer))) + len(odd(headline, summary, answer))
 
     tr = s.settings.translator
-    translator = bool(tr.model) and target.code not in tr.bite_model_languages \
-        and source.code not in tr.bite_model_languages
+    translator = bool(tr.model) and source.code not in tr.bite_model_sources
 
     def ask(on_delta) -> tuple[Completion, bool]:
         """An answer, and whether the translation model made it. Its errors are the translation's:
@@ -490,7 +491,7 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
             return s.client.complete(messages, schema=schema, on_delta=on_delta, cancel=cancel), False
         for left in range(retries.invalid_output, -1, -1):
             try:
-                return _translator_answer(s, payload, target, cancel), True
+                return _translator_answer(s, payload, target, cancel, source.code), True
             except OutputError as e:
                 if left == 0:
                     raise SummaryFailed("invalid_output", e.message) from None

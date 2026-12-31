@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v23
+version: bite-summary-v24
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -211,5 +211,14 @@ translate_words: |-
 # {language} is the language's English name ("Hindi"); {text} the numbered lines.
 translator: |-
   Translate the following text into {language}. It is a short business post: a headline, its points, and the labels of its card. Each numbered line is one piece: keep the same numbers, one line each. Note that you should only output the translated result without any additional explanation:
+
+  {text}
+
+# Its prompt for HINGLISH: Hy-MT3 writes Hindi only in Devanagari, so it is asked for the everyday
+# Hindi of Indian business, which keeps English words ("जल्दी से टेस्टिंग शुरू करें"), and
+# app/hinglish.py writes that in Latin letters, the English words with their English spelling.
+# {text} is the numbered lines.
+translator_hinglish: |-
+  Translate the following text into Hindi, the way people in Indian business speak it every day (Hinglish): use the English words they use (testing, supplier, zone, market, sample), written in Devanagari, and keep names and abbreviations as written. It is a short business post: a headline, its points, and the labels of its card. Each numbered line is one piece: keep the same numbers, one line each. Note that you should only output the translated result without any additional explanation:
 
   {text}

@@ -335,19 +335,34 @@ def test_an_error_of_the_translation_model_is_the_translations():
     assert client.models == ["bonc-translate"]
 
 
-def test_every_language_but_hinglish_goes_to_it():
+def test_every_language_goes_to_it_but_a_bite_in_hinglish():
     kannada = "\n".join(f"{i}. ಸಾಲು {i}" for i in range(1, 5))
     s, client = summarizer([kannada])
     translator_on(s)
     r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="kn"))
     assert client.models == ["bonc-translate"] and "into Kannada" in client.calls[0][-1]["content"]
-    # Hinglish: the Bite model, with its JSON prompt
-    s, client = summarizer([json.dumps({"headline": "Pune mein GreenPack ka plant",
-                                        "points": ["GreenPack ne Pune mein plant khola.", "Isme 120 log kaam karte hain.",
-                                                   "Yeh roz 4.5 tonne banata hai."]})])
+    # a Bite IN Hinglish: the Bite model, with its JSON prompt (Hy-MT3 misreads Hinglish)
+    s, client = summarizer([json.dumps({"headline": "GreenPack opens in Pune",
+                                        "points": ["GreenPack opened a plant in Pune.", "It employs 120 people.",
+                                                   "It makes 4.5 tonnes a day."]})])
     translator_on(s)
-    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi-Latn"))
+    r = translate(s, TranslateRequest(headline="Pune mein GreenPack ka plant", target="en", source="hi-Latn",
+                                      summary="• GreenPack ne Pune mein plant khola.\n• Isme 120 log kaam karte hain.\n"
+                                              "• Yeh roz 4.5 tonne banata hai."))
     assert client.models == [None] and client.schemas[0] is not None and r.Model == "BONC B&G AI"
+
+
+def test_english_into_hinglish_is_its_everyday_hindi_in_latin_letters():
+    lines = ["1. पुणे में GreenPack का दूसरा प्लांट", "2. GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला।",
+             "3. इसमें 120 लोग काम करते हैं।", "4. यह रोज़ 4.5 टन बनाता है।"]
+    s, client = summarizer(["\n".join(lines)])
+    translator_on(s)
+    r = translate(s, TranslateRequest(headline="GreenPack's second plant in Pune", summary=BITE, target="hi-Latn"))
+    prompt = client.calls[0][-1]["content"]
+    assert client.models == ["bonc-translate"] and "Hinglish" in prompt and "Devanagari" in prompt
+    assert r.Headline == "Pune mein GreenPack ka doosra plant"
+    assert r.Summary.split("\n")[1] == "• Isme 120 log kaam karte hain."
+    assert r.Script == "latin" and r.Model == "BONC B&G AI Translate" and r.Warnings == []
 
 
 def test_the_service_needs_a_translation_model(monkeypatch, tmp_path):
@@ -442,24 +457,20 @@ def test_translate_endpoint_refusals(payload, status, code):
 
 # -- Hindi into Hinglish -----------------------------------------------------------------------
 
-def test_hindi_into_hinglish_goes_through_english():
-    english = json.dumps({"headline": "GreenPack opens second Pune plant",
-                          "points": ["GreenPack opened a second plant in Pune in March 2026.",
-                                     "It employs 120 people.", "It makes 4.5 tonnes a day."]})
-    hinglish = json.dumps({"headline": "GreenPack ne Pune mein doosra plant khola",
-                           "points": ["GreenPack ne March 2026 mein Pune mein doosra plant khola.",
-                                      "Isme 120 log kaam karte hain.", "Ye roz 4.5 ton banata hai."]})
-    s, client = summarizer([english, hinglish])
+def test_hindi_into_hinglish_needs_no_model():
+    s, client = summarizer([])
+    translator_on(s)
     events = []
     t = translate(s, TranslateRequest(headline="GreenPack का दूसरा प्लांट", summary="\n".join("• " + p for p in HINDI_POINTS),
-                                      target="hi-Latn", source="hi"), on_event=lambda k, d: events.append((k, d)))
-    assert "into English" in client.calls[0][1]["content"] and "into Hinglish" in client.calls[1][1]["content"]
-    assert '"GreenPack opened a second plant' in client.calls[1][1]["content"]     # the English goes in
-    assert t.Headline == "GreenPack ne Pune mein doosra plant khola" and t.Summary.count("•") == 3
-    assert (t.Language, t.SourceLanguage, t.Attempts) == ("hi-Latn", "hi", 2)
-    assert not t.Warnings
-    # Only the second step streams: the preview never shows the English in between.
-    assert "GreenPack opened" not in "".join(d.get("Delta", "") for _, d in events)
+                                      target="hi-Latn", source="hi", hashtags=("#ग्रीनपैक", "#पुणे")),
+                  on_event=lambda k, d: events.append((k, d)))
+    assert client.calls == []                       # written in Latin letters, nothing asked
+    assert t.Headline == "GreenPack ka doosra plant"
+    assert t.Summary.split("\n")[0] == "• GreenPack ne March 2026 mein Pune mein doosra plant khola."
+    assert t.Summary.split("\n")[1] == "• Isme 120 log kaam karte hain."
+    assert t.Hashtags[1] == "#Pune"
+    assert (t.Language, t.SourceLanguage, t.Script, t.Attempts) == ("hi-Latn", "hi", "latin", 1)
+    assert not t.Warnings and ("summary", {"Delta": t.Summary}) in events
 
 
 def test_a_hinglish_translation_without_hindi_words_is_not_hinglish():

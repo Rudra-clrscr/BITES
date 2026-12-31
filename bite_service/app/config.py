@@ -122,12 +122,12 @@ class LlmSettings:
 @dataclass
 class TranslatorSettings:
     """The translation model (app/translate.py): a model made only to translate, on the same model
-    server as the Bite model. It makes every translation but those into or out of
-    `bite_model_languages`. Settings.load requires `model`; it is empty only in Settings(), which
-    the unit tests build, so their scripted answers stay the Bite model's."""
+    server as the Bite model. It makes every translation but those out of `bite_model_sources`.
+    Settings.load requires `model`; it is empty only in Settings(), which the unit tests build, so
+    their scripted answers stay the Bite model's."""
     model: str = ""             # its name on the model server; TRANSLATE_MODEL wins over it
     name: str = "BONC B&G AI Translate"   # Result.Model of a translation it made
-    bite_model_languages: tuple = ("hi-Latn",)   # written by the Bite model: Hinglish
+    bite_model_sources: tuple = ("hi-Latn",)   # read by the Bite model: Hinglish
     temperature: float = 0.7    # what its makers give for it
     max_tokens: int = 1600
 
@@ -165,6 +165,7 @@ class Prompts:
     translate_fix: str = ""     # added when the translation came back in the wrong language
     translate_words: str = ""   # and names the words that were not words of it ({words})
     translator: str = ""        # the translation model's prompt ({language}, {text}): no JSON
+    translator_hinglish: str = ""   # its prompt for Hinglish: everyday Hindi, in Devanagari ({text})
     # format id (app/formats.py) -> the instruction that follows the article
     formats: dict = field(default_factory=dict)
 
@@ -176,7 +177,7 @@ class Prompts:
         missing = [k for k in ("version", "system", "shorten", "lengthen", "tags_only", "advanced",
                                 "facts_fix", "include_facts", "language_restart",
                                 "own_headline", "terms_translate", "translate_system", "translate", "translate_fix",
-                                "translator", "formats")
+                                "translator", "translator_hinglish", "formats")
                    if not raw.get(k)]
         if missing:
             raise ValueError(f"{path}: missing {', '.join(missing)}")
@@ -197,6 +198,7 @@ class Prompts:
                    translate_fix=raw["translate_fix"],
                    translate_words=str(raw.get("translate_words") or ""),
                    translator=str(raw.get("translator") or ""),
+                   translator_hinglish=str(raw.get("translator_hinglish") or ""),
                    formats={k: str(v) for k, v in formats.items()})
 
 
@@ -263,7 +265,7 @@ class Settings:
         translator["model"] = (os.environ.get("TRANSLATE_MODEL") or "").strip() or translator.get("model") or ""
         if not translator["model"]:
             raise ValueError(f"{path}: translator.model (or TRANSLATE_MODEL) is required")
-        translator["bite_model_languages"] = tuple(translator.get("bite_model_languages") or ())
+        translator["bite_model_sources"] = tuple(translator.get("bite_model_sources") or ())
         alerts = dict(raw.get("alerts") or {})
         if (os.environ.get("BITE_ALERTS") or "").strip() in ("0", "1"):
             alerts["enabled"] = os.environ["BITE_ALERTS"].strip() == "1"
