@@ -1,0 +1,25 @@
+# BONC B&G AI Translate, the translation model: Tencent Hy-MT3 1.8B (Apache 2.0, 102 languages), a
+# model made only to translate. deploy/model.sh builds it on the server as "bonc-translate"
+# (TRANSLATE_MODEL), replacing the FROM line with TRANSLATE_BASE_MODEL and adding this box's
+# num_thread. app/translate.py sends it every translation but Hinglish, as numbered lines. On a laptop:
+#   ollama pull hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M
+#   ollama create bonc-translate -f deploy/translate.Modelfile
+FROM hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M
+
+# Its chat template, from the model's own chat_template.jinja (the same for Hy-MT2 and Hy-MT3). The
+# one Ollama makes from the GGUF
+# leaves the user's message out (31 Dec 2026, Ollama 0.40): the model then read 6 tokens of the
+# request and answered in Chinese. The model has no system prompt of its own.
+TEMPLATE """<｜hy_begin▁of▁sentence｜>{{ if .System }}{{ .System }}<｜hy_place▁holder▁no▁3｜>{{ end }}<｜hy_User｜>{{ .Prompt }}<｜hy_Assistant｜>"""
+PARAMETER stop "<｜hy_place▁holder▁no▁2｜>"
+PARAMETER stop "<｜hy_place▁holder▁no▁8｜>"
+
+# Tencent's settings for it. The request's temperature (translator.temperature) wins over this one.
+PARAMETER temperature 0.7
+PARAMETER top_p 0.6
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1.05
+
+# A Bite and its card are ~150-700 tokens each way.
+PARAMETER num_ctx 4096
+PARAMETER num_predict 1600

@@ -87,6 +87,7 @@ def test_it_is_off_unless_switched_on(monkeypatch, tmp_path):
     settings_file = tmp_path / "settings.yaml"
     settings_file.write_text("alerts:\n  enabled: false\n  interval_sec: 30\n", encoding="utf-8")
     monkeypatch.delenv("BITE_ALERTS", raising=False)
+    monkeypatch.setenv("TRANSLATE_MODEL", "bonc-translate")   # a settings file must name one
     assert Settings.load(settings_file).alerts == AlertSettings(enabled=False, interval_sec=30)
     monkeypatch.setenv("BITE_ALERTS", "1")
     assert Settings.load(settings_file).alerts.enabled is True

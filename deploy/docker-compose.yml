@@ -41,6 +41,8 @@ services:
       # BONC B&G AI: the model deploy/model.sh builds from OLLAMA_MODEL, with this server's thread
       # count and context size built in (Ollama's OpenAI endpoint cannot take them per request).
       LLM_MODEL: ${BITE_MODEL:-bonc-bg-ai}
+      # BONC B&G AI Translate (Hy-MT3), built by deploy/model.sh: every translation but Hinglish.
+      TRANSLATE_MODEL: ${TRANSLATE_MODEL:-bonc-translate}
       # Empty: the API is open to all. Set in deploy/.env to require a bearer token.
       SERVICE_TOKEN: ${SERVICE_TOKEN:-}
       # Never on a server: the demo pages (/bonc, /demo) are for laptops only.

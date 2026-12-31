@@ -99,6 +99,23 @@ llm:
       enable_thinking: false
     cache_prompt: true
 
+# The translation model, BONC B&G AI Translate: Tencent Hy-MT3 1.8B (Apache 2.0, 102 languages),
+# made only to translate, built on the server by deploy/model.sh as "bonc-translate"
+# (deploy/translate.Modelfile). It makes every translation, with no fallback: if it fails, the
+# translation fails. The one exception is Hinglish (`bite_model_languages`): Hy-MT3 writes Hindi
+# only in Devanagari (asked for Latin letters it wrote Latin, the language), so a translation into
+# or out of Hinglish is the Bite model's, as before.
+# Measured 31 Dec 2026 on 4 CPU threads, a Bite and its card: Hindi 16-17 s, Marathi 19-20 s,
+# Danish and Afrikaans 10 s, Kannada / Punjabi / Odia / Malayalam 29-42 s (more tokens per word);
+# the Bite model (qwen3.5:2b q4_K_M) took 40-77 s for Hindi and wrote "मार्केट पULSE", "हल्जिन बल्ब".
+# TRANSLATE_MODEL overrides `model`. The service does not start without one.
+translator:
+  model: bonc-translate
+  name: BONC B&G AI Translate
+  bite_model_languages: [hi-Latn]
+  temperature: 0.7           # Tencent's setting for it (with top_p 0.6, top_k 20 in the Modelfile)
+  max_tokens: 1600
+
 queue:
   max_waiting: 20            # jobs waiting behind the running one before new ones are refused (503)
   job_ttl_sec: 900           # how long a finished job can still be read or streamed

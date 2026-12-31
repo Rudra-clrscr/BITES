@@ -174,6 +174,8 @@ from `GET /v1/bite/languages`.
 - `SourceLanguage` and `SourceLanguageName`.
 - `Warnings`, for example `number_left_out` or `number_not_in_source`. The card's figures are checked too.
   `untranslated_words` lists words that are not words of the language ("मार्केट पULSE", "bulbs").
+- `Model`: "BONC B&G AI Translate" (Tencent Hy-MT3 1.8B, a model made only to translate) for every
+  language but Hinglish; "BONC B&G AI" for Hinglish. The answer has the same fields either way.
 - `Layout`: the `Layout` you sent, with its words translated; `null` if you sent none. Show it with
   the translated Bite, and send it with the save if the author keeps the translation.
 
