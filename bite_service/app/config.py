@@ -150,6 +150,7 @@ class Prompts:
     translate_system: str = ""  # translation of a Bite on request (POST /v1/bite/translate)
     translate: str = ""
     translate_fix: str = ""     # added when the translation came back in the wrong language
+    translate_words: str = ""   # and names the words that were not words of it ({words})
     # format id (app/formats.py) -> the instruction that follows the article
     formats: dict = field(default_factory=dict)
 
@@ -179,6 +180,7 @@ class Prompts:
                    terms_translate=raw["terms_translate"],
                    translate_system=raw["translate_system"], translate=raw["translate"],
                    translate_fix=raw["translate_fix"],
+                   translate_words=str(raw.get("translate_words") or ""),
                    formats={k: str(v) for k, v in formats.items()})
 
 

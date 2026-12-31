@@ -585,6 +585,7 @@ function renderWarnings() {
   const text = {
     number_not_in_source: (v) => `Check these numbers. They don't appear in the article: <b>${v.map(esc).join(", ")}</b>`,
     script_mismatch: (v) => `The summary is in a different script from the article (${esc(v[0])} → ${esc(v[1])}).`,
+    untranslated_words: (v) => `These words don't look translated: <b>${v.map(esc).join(", ")}</b>`,
     language_mismatch: (v) => `The summary is in a different language from the article (${esc(v[0])} → ${esc(v[1])}).`,
     summary_cut: (v) => `We shortened this (${esc(v[0])} cut). Check the ending.`,
     input_truncated: () => `Long article: the model saw its start, headings and last paragraph.`,

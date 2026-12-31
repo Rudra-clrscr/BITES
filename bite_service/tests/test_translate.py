@@ -7,7 +7,7 @@ from app.config import Settings
 from app.language import resolve
 from app.llm import ScriptedClient
 from app.summarizer import Article, Summarizer, SummaryFailed
-from app.translate import TranslateRequest, structure, translate
+from app.translate import TranslateRequest, odd_words, structure, translate
 from tests.test_api import make_app, wait_done
 
 HINDI = ("हमारी कंपनी GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला। इसमें 120 लोग काम करते हैं "
@@ -226,6 +226,37 @@ def test_letters_of_a_third_script_in_the_card_are_asked_again():
     r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
                                       layout=STEPS_LAYOUT))
     assert {"Code": "script_mismatch", "Values": ["devanagari", "latin"]} in r.Warnings
+
+
+def test_words_that_are_not_words_of_the_language_are_found():
+    # what the app saw on 31 Dec: half Hindi, half English; English left as it was; a sign twice
+    assert odd_words("मार्केट पULSE", "devanagari") == ["पULSE"]
+    assert odd_words("हेलाइन bulbs टाईक", "devanagari") == ["bulbs"]
+    assert odd_words("सबसे काले अisle में", "devanagari") == ["अisle"]
+    assert odd_words("फ़ज़़़ीय से बदलें", "devanagari") == ["फ़ज़़़ीय"]
+    # names, abbreviations (with Marathi's own ending), links, figures and hashtags are fine
+    assert odd_words("GreenPack ने LED लगाए, LEDला मानक, iPhone, bonc.com पर 2.5 टन #LED", "devanagari") == []
+    assert odd_words("the bulbs", "latin") == []          # English and Hinglish: checked by language
+
+
+def test_a_word_left_in_english_is_asked_again_by_name():
+    pulse = {**HINDI_CARD, "tag": "मार्केट पULSE"}
+    s, client = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **pulse}),
+                            json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **HINDI_CARD})])
+    s.settings.retries.language = 1
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                      layout=STEPS_LAYOUT))
+    assert r.Attempts == 2 and '"पULSE"' in client.calls[1][-1]["content"]
+    assert r.Layout["Tag"] == "प्लेबुक" and r.Warnings == []
+    # still there: the answer with fewer such words is kept, and they are named in a warning
+    worse = {**pulse, "callout": "मार्च 2026 से 120 bulbs"}
+    s, _ = summarizer([json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **pulse}),
+                       json.dumps({"headline": "पुणे में प्लांट", "points": HINDI_POINTS, **worse})])
+    s.settings.retries.language = 1
+    r = translate(s, TranslateRequest(headline="GreenPack opens in Pune", summary=BITE, target="hi",
+                                      layout=STEPS_LAYOUT))
+    assert r.Layout["Callout"]["Text"] == "मार्च 2026 से 120 लोग"
+    assert {"Code": "untranslated_words", "Values": ["पULSE"]} in r.Warnings
 
 
 def test_a_piece_the_model_left_out_keeps_its_words_and_no_layout_is_none():
