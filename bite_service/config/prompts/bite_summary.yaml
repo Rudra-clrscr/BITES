@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v24
+version: bite-summary-v25
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -203,6 +203,11 @@ translate_fix: |-
 translate_words: |-
   These words are not {language}: {words}. Write each one in {language}: the plain word a newspaper would use, or the English word as it sounds in {language} letters.
 
+# Added when names of the Bite were left out of its translation from Hinglish into English
+# (BONC B&G AI once dropped "Chakan"). {names} is those names.
+translate_names: |-
+  Keep every name of the Bite in the translation, spelt as written: {names}.
+
 # The TRANSLATION MODEL's prompt (translator in config/settings.yaml): Tencent's own wording for
 # Hy-MT3 ("only output the translated result without any additional explanation"), with the Bite's
 # pieces as numbered lines in one request, so each piece is translated with the others around it.
@@ -219,6 +224,6 @@ translator: |-
 # app/hinglish.py writes that in Latin letters, the English words with their English spelling.
 # {text} is the numbered lines.
 translator_hinglish: |-
-  Translate the following text into Hindi, the way people in Indian business speak it every day (Hinglish): use the English words they use (testing, supplier, zone, market, sample), written in Devanagari, and keep names and abbreviations as written. It is a short business post: a headline, its points, and the labels of its card. Each numbered line is one piece: keep the same numbers, one line each. Note that you should only output the translated result without any additional explanation:
+  Translate the following text into Hindi, the way people in Indian business speak it every day (Hinglish), written in Devanagari. Keep the English words they use, written in Devanagari: plant → प्लांट (not संयंत्र), testing → टेस्टिंग (not परीक्षण), supplier → सप्लायर (not आपूर्तिकर्ता), market → मार्केट (not बाज़ार), zone → ज़ोन (not क्षेत्र), sample → सैंपल (not नमूना), warehouse → वेयरहाउस. Product and technical words stay English too: compostable → कम्पोस्टेबल, cold chain → कोल्ड चेन. Keep names and abbreviations as written. It is a short business post: a headline, its points, and the labels of its card. Each numbered line is one piece: keep the same numbers, one line each. Note that you should only output the translated result without any additional explanation:
 
   {text}

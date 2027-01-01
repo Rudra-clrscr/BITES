@@ -124,7 +124,7 @@ relays the events to the app without buffering. Set the relay's read timeout to 
 | `fact` | `{"Text": "..."}` | Advanced Bite only: shows a fact found in the article (optional). |
 | `headline` | `{"Delta": "Green"}` | Appends the text to the headline. |
 | `summary` | `{"Delta": "Pack opened"}` | Appends the text to the summary. |
-| `reset` | `{"Attempt": 2, "Reason": "too_long"}` | Clears both fields: the model is writing again. The reason can be `too_long`, `too_short`, `missing_facts`, `wrong_language`, `translating`, `repeated_points` or `invalid_output`. |
+| `reset` | `{"Attempt": 2, "Reason": "too_long"}` | Clears both fields: the model is writing again. The reason can be `too_long`, `too_short`, `missing_facts`, `wrong_language`, `translating`, `repeated_points` or `invalid_output`; for a translation also `name_left_out`. |
 | `done` | `{"Result": {...}}` | **Replaces** the streamed text with `Result`. This is the text to show and store. |
 | `failed` | `{"code": "timeout", "message": "..."}` | Offers manual writing. |
 | `cancelled` | `{"code": "cancelled"}` | Nothing. |
@@ -174,9 +174,12 @@ from `GET /v1/bite/languages`.
 - `SourceLanguage` and `SourceLanguageName`.
 - `Warnings`, for example `number_left_out` or `number_not_in_source`. The card's figures are checked too.
   `untranslated_words` lists words that are not words of the language ("मार्केट पULSE", "bulbs").
+  `name_left_out` (from Hinglish into English) lists names of the Bite the translation lost ("Chakan").
+  Either is asked for once more before the answer comes back with the warning.
 - `Model`: "BONC B&G AI Translate" (Tencent Hy-MT3 1.8B, a model made only to translate), into
   every language. Into Hinglish it writes everyday Hindi, which the service writes in Latin letters
-  with English words spelt in English; a Bite in Hindi becomes Hinglish at once, with no model.
+  with English words spelt in English; a Bite in Hindi becomes Hinglish at once, with no model, its
+  Indian places spelt as in English (चाकण Chakan).
   "BONC B&G AI" only for a Bite written in Hinglish. The answer has the same fields either way.
 - `Layout`: the `Layout` you sent, with its words translated; `null` if you sent none. Show it with
   the translated Bite, and send it with the save if the author keeps the translation.

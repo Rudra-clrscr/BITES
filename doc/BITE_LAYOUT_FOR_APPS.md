@@ -198,7 +198,9 @@ the author keeps the translation.
   the language: half in English letters ("मार्केट पULSE"), an everyday English word ("bulbs"), or a
   sign written twice. The AI is asked once more, naming those words, before you get the answer, so
   if they are still there, show the author the warning and ask them to fix those words. Names and
-  abbreviations (GreenPack, LED) are not flagged. A wrong word that is a real word can't be caught:
+  abbreviations (GreenPack, LED) are not flagged. From Hinglish into English, `name_left_out` lists
+  names of the Bite the translation lost ("Chakan"), after asking once more: show it the same way.
+  A wrong word that is a real word can't be caught:
   ask the author to read the translation before posting.
 
 ## 6. The theme (one card for every Bite)

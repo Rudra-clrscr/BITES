@@ -279,6 +279,32 @@ def odd_words(text: str, script: str) -> list[str]:
     return found
 
 
+# Words that start with a capital in English without being a name of the Bite.
+_NOT_NAMES = set("""january february march april may june july august september october november
+december monday tuesday wednesday thursday friday saturday sunday""".split())
+_NAME_WORD = re.compile(r"[A-Za-z][A-Za-z'-]*")
+_SENTENCE_END = ".!?:"
+
+
+def left_out_names(source: str, translated: str) -> list[str]:
+    """The names of a Bite in Latin letters that its translation left out, each once: a word with
+    a capital that does not start a sentence or a line (Chakan, GreenPack, Sahyadri), but not a
+    month or a day, nor an abbreviation in capitals. BONC B&G AI once translated "... Chakan,
+    Pune mein" into "... in Pune" (1 Jan 2027)."""
+    found: list[str] = []
+    have = translated.casefold()
+    for line in source.split("\n"):
+        for m in _NAME_WORD.finditer(line):
+            word, before = m.group(0).strip("'-"), line[: m.start()]
+            starts = not before.strip(" \t•*–—-\"'(") or before.rstrip()[-1:] in _SENTENCE_END
+            if starts or before.endswith("#") or len(word) < 3 or not word[0].isupper() or word.isupper():
+                continue
+            if word.casefold() in _NOT_NAMES or word in found or word.casefold() in have:
+                continue
+            found.append(word)
+    return found
+
+
 # -- the translation model -------------------------------------------------------------------
 
 _NUMBERED = re.compile(r"^\s*(\d+)\s*[.)]\s?(.*?)\s*$", re.M)
@@ -476,9 +502,17 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
     def odd(headline: str, summary: str, answer: dict) -> list[str]:
         return odd_words(f"{headline}\n{summary}\n{card_words(answer)}", target.script)
 
+    # Names are checked from Hinglish into English: both in Latin letters, so a name stays as it
+    # is. (Into another language a company's English words may be translated: Milk Producers.)
+    check_names = source.code == "hi-Latn" and target.code == "en"
+    bite_text = f"{req.headline}\n{req.summary}"
+
+    def missing(headline: str, summary: str) -> list[str]:
+        return left_out_names(bite_text, f"{headline}\n{summary}") if check_names else []
+
     def problems(headline: str, summary: str, answer: dict) -> int:
-        """0 for a good answer; the wrong language outweighs a few odd words."""
-        return (10 if wrong(summary) or wrong(headline) else 0) \
+        """0 for a good answer; the wrong language outweighs a few odd words or a lost name."""
+        return (10 if wrong(summary) or wrong(headline) else 0) + len(missing(headline, summary)) \
             + len(stray(headline, summary, card_words(answer))) + len(odd(headline, summary, answer))
 
     tr = s.settings.translator
@@ -540,15 +574,20 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
         if problems(headline, summary, answer) and language_left > 0:
             # Start again from the request with a reminder, not as a follow-up: the model
             # tends to repeat a wrong answer it can see (see the Hinglish retry in summarizer).
-            # The reminder names the words that were not words of the language.
+            # The reminder names the words that were not words of the language, and the names
+            # that were left out.
             language_left -= 1
             best = best or (headline, summary, hashtags, answer, made)
-            reason = "wrong_language"
-            fix = s.prompts.translate_fix.format(**names)
-            words = odd(headline, summary, answer)
+            words, lost = odd(headline, summary, answer), missing(headline, summary)
+            language = bool(wrong(summary) or wrong(headline) or stray(headline, summary, card_words(answer)) or words)
+            reason = "wrong_language" if language or not lost else "name_left_out"
+            fix = s.prompts.translate_fix.format(**names) if reason == "wrong_language" else ""
             if words and s.prompts.translate_words:
                 fix += "\n" + s.prompts.translate_words.format(
                     words=", ".join(f'"{w}"' for w in words[:8]), **names)
+            if lost and s.prompts.translate_names:
+                fix = (fix + "\n" if fix else "") + s.prompts.translate_names.format(
+                    names=", ".join(lost[:8]), **names)
             messages = [system, {"role": "user", "content": request + "\n\n" + fix}]
             continue
         by_translator = made
@@ -578,6 +617,9 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
     words = odd_words(f"{headline}\n{summary}\n{card_texts(card_fields(layout)) if card else ''}", target.script)
     if words:
         warnings.append({"Code": "untranslated_words", "Values": words})
+    lost = missing(headline, summary)
+    if lost:
+        warnings.append({"Code": "name_left_out", "Values": lost})
     if cut.how != "none":
         warnings.append({"Code": "summary_cut", "Values": [cut.how]})
 

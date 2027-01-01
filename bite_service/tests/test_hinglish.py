@@ -44,10 +44,17 @@ def test_the_a_hindi_does_not_say_is_left_out():
 
 def test_hindi_words_are_not_taken_for_english():
     # the same consonants as an English word, but Hindi's own t and d (त द), not ट ड: never
-    # a loanword. Measured over 485 Hindi and Marathi words of the samples and tests.
+    # a loanword. Measured over 615 Hindi and Marathi words of the samples, the tests and Hy-MT3's
+    # Hindi of the sample articles (1 Jan 2027).
     for hindi, english in (("स्त्री", "store"), ("ख़रीद", "card"), ("भीतर", "battery"), ("ईमानदार", "manager"),
                            ("मधील", "model"), ("कर", "car"), ("हट", "at"), ("मांगें", "manager")):
         assert word(hindi, Vocabulary(SOURCE + " store card battery manager model at")) != english
+    v = Vocabulary("We opened in Satara after the ban. Buyers, previous users, banks and equipment for hiring.")
+    for hindi, english in (("बनाकर", "bank"), ("बना", "ban"), ("शिपमेंट", "equipment"), ("सोर्स", "users"),
+                           ("भरोसा", "buyers"), ("परिवहन", "previous"), ("रंग", "hiring"), ("स्त्री", "Satara")):
+        assert word(hindi, v).casefold() != english.casefold()
+    # a Hindi plural ending on a Hindi word is not an English plural
+    assert [word(w) for w in ("दिनों", "हमें")] == ["dinon", "hume"]
 
 
 def test_english_words_go_back_to_their_spelling():
@@ -66,6 +73,34 @@ def test_names_keep_the_bites_spelling_and_capitals(vocab):
     assert to_hinglish("नए सप्लायर्स", vocab) == "Naye suppliers"
 
 
+def test_a_name_with_s_for_sh_and_ch_is_still_the_name():
+    v = Vocabulary("Solar chillers near Nashik. GreenPack opened its plant in Chakan, Pune.")
+    assert to_hinglish("नासिक के पास चकन और चाकण", v) == "Nashik ke paas Chakan aur Chakan"
+
+
+def test_a_place_in_a_bite_written_in_hindi_is_spelt_as_in_english():
+    # no English text to copy from: the list of Indian places (app/places_hi.tsv)
+    assert to_hinglish("GreenPack ने पुणे के चाकण में प्लांट खोला। नासिक और रायबरेली में भी।") == \
+        "GreenPack ne Pune ke Chakan mein plant khola. Nashik aur Raebareli mein bhi."
+    # a place that is also a common Hindi word stays the word (मंडी market, वैर enmity, गुना times)
+    assert to_hinglish("मंडी में दो गुना, वैर नहीं") == "Mandi mein do guna, vair nahi"
+    # the Bite's own spelling wins over the list
+    assert to_hinglish("नासिक", Vocabulary("Solar chillers near Nasik.")) == "Nasik"
+
+
+def test_formal_hindi_goes_back_to_the_bites_english_word():
+    # Hy-MT3 on staging, 1 Jan 2027, for an English Bite in Hinglish
+    v = Vocabulary("GreenPack opens second Pune plant with 120 jobs\n"
+                   "It makes 4.5 tonnes of compostable packaging a day.\n"
+                   "Start testing early with suppliers to keep the market zone ready.")
+    assert to_hinglish("GreenPack ने पुणे में दूसरा संयंत्र खोला। प्रतिदिन 4.5 टन कम्पोस्टेबल पैकेजिंग।", v) == \
+        "GreenPack ne Pune mein doosra plant khola. Roz 4.5 ton compostable packaging."
+    assert to_hinglish("बाज़ार क्षेत्र को तैयार रखने के लिए आपूर्तिकर्ताओं के साथ जल्दी ही परीक्षण शुरू करें।", v) == \
+        "Market zone ko taiyar rakhne ke liye suppliers ke saath jaldi hi testing shuru karein."
+    # with no such English word in the Bite (a Bite written in Hindi), the Hindi word stays
+    assert to_hinglish("नया संयंत्र, बाज़ार में") == "Naya sanyantra, bazaar mein"
+
+
 def test_the_models_own_plural_of_an_english_word(vocab):
     assert to_hinglish("हैलोजन बलबूंदें बदलें", vocab) == "Halogen bulbs badlen"
 
@@ -79,3 +114,10 @@ def test_the_rest_is_kept_as_written():
 def test_english_sounds():
     assert english_sound("lighting") == "lTng" and english_sound("quotation") == "kTSn"
     assert english_sound("budget") == "bjT" and english_sound("method") == "mtD"     # th is Hindi's थ
+    # ch is च, but a k in school, technology and chemical
+    assert [english_sound(w) for w in ("Chakan", "chain", "school", "technology", "chemical")] == \
+        ["Ckn", "Cn", "skl", "Tknlj", "kmkl"]
+
+
+def test_an_m_before_p_is_written_either_way():
+    assert word("कम्पोस्टेबल", Vocabulary()) == word("कंपोस्टेबल", Vocabulary()) == "compostable"

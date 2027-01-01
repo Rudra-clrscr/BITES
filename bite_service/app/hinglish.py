@@ -12,6 +12,12 @@ Hinglish is the translation model's Hindi, in the everyday style that keeps Engl
        लाइटिंग -> lighting, सप्लायर्स -> suppliers, फिटिंगों -> fittings. Its consonants are
        compared with those of the English words of the Bite being translated and of a list of
        business words (LOANWORDS); a name of the Bite keeps its own spelling (शर्मा -> Sharma).
+    4. A place with no English text to take its spelling from (a Bite written in Hindi) is spelt as
+       in English from a list of Indian places (PLACES, app/places_hi.tsv, from Wikidata):
+       चाकण -> Chakan, नासिक -> Nashik.
+    5. A formal Hindi word for an English word the Bite itself uses goes back to that word: the
+       translation model writes संयंत्र for "plant" and परीक्षण for "testing" as often as not,
+       where people say plant and testing (FORMAL). Only when the Bite has the English word.
 
 Words already in Latin letters (GreenPack, LED, FY26) and figures are kept as they are.
 """
@@ -20,6 +26,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from pathlib import Path
 
 # Written as people type them in Hinglish, not letter by letter.
 WORDS = {
@@ -43,12 +50,15 @@ WORDS = {
     "बड़ी": "badi", "बड़े": "bade", "नया": "naya", "नई": "nayi", "नए": "naye", "पहले": "pehle",
     "दूसरा": "doosra", "दूसरी": "doosri", "शुरू": "shuru", "हफ्ते": "hafte", "हफ़्ते": "hafte", "रात": "raat",
     "दिन": "din", "आज": "aaj", "कल": "kal", "हाँ": "haan", "जी": "ji", "तो": "to", "ही": "hi",
-    "बाजार": "bazaar", "बाज़ार": "bazaar", "भारतीय": "Bhartiya", "भारत": "Bharat",
-    # short English words, too short to match by their sounds (कार is car, कर is "do")
+    "बना": "bana", "बनी": "bani", "बने": "bane", "बनाया": "banaya", "बनाकर": "banakar", "बनाते": "banate",
+    "बनाता": "banata", "बनाती": "banati", "रंग": "rang", "दिनों": "dinon", "हमें": "hume", "उन्हें": "unhe",
+    "बाजार": "bazaar", "बाज़ार": "bazaar", "प्रतिदिन": "roz", "रोज़": "roz", "रोज": "roz", "भारतीय": "Bhartiya", "भारत": "Bharat",
+    # short English words, too short to match by their sounds (कार is car, कर is "do"): _ENGLISH
     "कार": "car", "कारों": "cars", "टीम": "team", "फोन": "phone", "फ़ोन": "phone", "ऐप": "app",
     "डेटा": "data", "डाटा": "data", "सेट": "set", "प्लान": "plan", "ऑर्डर": "order", "ऑर्डरों": "orders",
     "बजट": "budget", "कंपनी": "company", "कंपनियों": "companies", "कंपनियां": "companies",
     "कंपनियाँ": "companies", "जॉब": "job", "बॉस": "boss", "शॉप": "shop", "बिल": "bill", "फंड": "fund", "लोन": "loan",
+    "डेयरी": "dairy", "डेरी": "dairy",
     # months and places: no English text to take their spelling from when the Bite is in Hindi
     "जनवरी": "January", "फरवरी": "February", "फ़रवरी": "February", "मार्च": "March", "अप्रैल": "April",
     "मई": "May", "जून": "June", "जुलाई": "July", "अगस्त": "August", "सितंबर": "September",
@@ -65,6 +75,10 @@ WORDS = {
     "यूएई": "UAE", "यूएस": "US", "ईवी": "EV", "पीएम": "PM", "जीडीपी": "GDP", "आईपीओ": "IPO",
 }
 
+# The English words of WORDS: a Hindi plural ending on one is an English plural (टीमों teams).
+_ENGLISH = {"टीम", "फोन", "फ़ोन", "ऐप", "डेटा", "डाटा", "सेट", "प्लान", "ऑर्डर", "बजट", "जॉब", "बॉस", "शॉप",
+            "बिल", "फंड", "लोन"}
+
 # English words that business Hindi writes as they sound. The English words of the Bite being
 # translated are added to these for each translation.
 LOANWORDS = """
@@ -78,8 +92,25 @@ platform playbook policy price product products profit project quality quote quo
 retail sales sample samples scheme sector service services share shop site software staff standard
 startup startups stock store supplier suppliers supply system team technology testing training
 truck trucks update user users warehouse zone zones bulb bulbs lamp lamps solar motor sensor
-sensors picking setup online offline target video brand marketplace
+sensors picking setup online offline target video brand marketplace compostable recyclable
+biodegradable plastic plastics material materials premium organic recycling energy electric charging
+manufacturing manufacturer manufacturers vendor vendors distributor distributors inventory source
+sources shipment shipments cooler coolers record records mobile
 """.split()
+
+
+def _load_places() -> dict[str, str]:
+    """Devanagari name -> English spelling (scripts/build_places.py builds the file)."""
+    places: dict[str, str] = {}
+    path = Path(__file__).with_name("places_hi.tsv")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            hindi, english = line.split("\t")
+            places[hindi] = english
+    return places
+
+
+PLACES = _load_places()
 
 _NUKTA = "\u093c"
 _VIRAMA = "\u094d"
@@ -195,6 +226,8 @@ def _sound(units: list[_Unit]) -> str:
     out = []
     for i, u in enumerate(units):
         sound = "s" if u.typed == "z" and i == len(units) - 1 else u.sound   # इंडस्ट्रीज़: a plural's -s
+        if u.typed == "m" and u.cluster and i + 1 < len(units) and units[i + 1].sound in ("p", "b"):
+            sound = "n"               # कम्पोस्टेबल is written कंपोस्टेबल too: an English m before p, b
         if sound and (not out or out[-1] != sound):
             out.append(sound)
         if u.nasal and (not out or out[-1] != "n"):
@@ -202,10 +235,13 @@ def _sound(units: list[_Unit]) -> str:
     return "".join(out)
 
 
+# English "ch" is Hindi's च (chain, Chakan, check), but a k in school, technology, chemical
+# and chrome; it is read before "c" is, or c-h would become k-h.
 _EN_RULES = [(r"tion|sion", "Sn"), (r"ture", "Cr"), (r"igh", "i"), (r"ph", "f"), (r"ck", "k"), (r"qu", "k"),
+             (r"(?<=s)ch|(?<=te)ch|(?<=me)ch|ch(?=[rln])|^ch(?=em|or)", "k"), (r"ch", "C"),
              (r"q", "k"), (r"x", "ks"), (r"c(?=[eiy])", "s"), (r"c", "k"), (r"dg(?=[eiy])", "j"),
              (r"(?<!n)g(?=[eiy])", "j"), (r"th", "\u03b8"), (r"sh", "S"),
-             (r"ch", "C"), (r"w", "v"), (r"z", "j"), (r"m(?=[pb])", "n"), (r"([bcdfgjklmnprstvS])\1", r"\1")]
+             (r"w", "v"), (r"z", "j"), (r"m(?=[pb])", "n"), (r"([bcdfgjklmnprstvS])\1", r"\1")]
 
 
 def english_sound(word: str) -> str:
@@ -262,11 +298,13 @@ class Vocabulary:
     def match(self, typed: str, sound: str) -> str | None:
         """The English word `typed` (as it sounds, its consonants `sound`) is, or None."""
         # A name of the Bite first: an Indian name is written with Hindi's own t and d as
-        # often as not (मारुति Maruti), so either t matches.
-        soft = sound.replace("T", "t").replace("D", "d")
+        # often as not (मारुति Maruti), so either t matches, and s for sh (नासिक Nashik).
+        def soft_key(k: str) -> str:
+            return k.replace("T", "t").replace("D", "d").replace("S", "s")
+        soft = soft_key(sound)
         for name in self.names:
-            key = english_sound(name).replace("T", "t").replace("D", "d")
-            if key == soft and SequenceMatcher(None, typed, name.casefold()).ratio() >= (0.6 if len(key) >= 3 else 0.75):
+            key = soft_key(english_sound(name))
+            if key == soft and SequenceMatcher(None, typed, name.casefold()).ratio() >= (0.67 if len(key) >= 3 else 0.75):
                 return name
         best, best_score, best_exact = None, 0.0, False
         for key, words in sorted(self.by_sound.items(), key=lambda kv: kv[0] != sound):
@@ -286,28 +324,52 @@ class Vocabulary:
                     continue          # two consonants match too many Hindi words (कर, मांग)
                 if len(sound) < 2 and w not in self.names:
                     continue          # one: only a name of the Bite (टाटा, Tata)
-                if close is None and score < 0.7:
-                    continue
-                if score < (0.3 if loan and len(sound) >= 3 else 0.45):
-                    continue          # भीतर is not battery, though both are b-t-r (वॉटेज is wattage)
+                if close is None and score < 0.75:
+                    continue          # बनाकर is not bank (0.73), शिपमेंट not equipment (0.71)
+                if score < (0.3 if loan and len(sound) >= 3 else 0.5):
+                    continue          # भीतर is not battery, though both are b-t-r (वॉटेज is wattage); भरोसा not buyers, रंग not hiring
                 if w in self.source:
                     score += 0.01     # the Bite's own spelling first: Logistics, not logistics
                 if score > best_score:
                     best, best_score, best_exact = w, score, bool(close)
         if best is None:
-            best = self._start(sound)
+            best = self._start(typed, sound)
         if best is None:
             return None
         # a name keeps its capitals (Sharma, Logistics); any other word is written small,
         # though the Bite had it at the start of a sentence ("Suppliers say...")
         return best if best in self.names or best.isupper() else best.casefold()
 
-    def _start(self, sound: str) -> str | None:
+    def formal(self, devanagari: str) -> str | None:
+        """The Bite's own English word for a formal Hindi word (FORMAL), or None."""
+        plural = False
+        stem = devanagari
+        if stem not in FORMAL:
+            stem = next((stem[: -len(e)] for e in _FORMAL_PLURAL
+                         if stem.endswith(e) and stem[: -len(e)] in FORMAL), "")
+            plural = bool(stem)
+        if not stem:
+            return None
+        mine = {w.casefold(): w for w in self.source}
+        candidates = FORMAL[stem].split()
+        if plural:                    # संयंत्रों: the Bite's plural first
+            candidates = sorted(candidates, key=lambda w: not w.endswith("s"))
+        for w in candidates:
+            if w in mine:
+                found = mine[w]
+                return found if found in self.names or found.isupper() else found.casefold()
+        return None
+
+    def _start(self, typed: str, sound: str) -> str | None:
         """A word of the Bite this one starts with, with at most two sounds more: the model's own
         plural of an English word (बलबूंदें for bulbs). The Bite's plural is kept if it has one."""
         found, found_key = None, ""
         for w in self.source:
-            for key in {english_sound(w), english_sound(w[:-1]) if w.endswith("s") else ""}:
+            # a plural's s, but not the s of previous, business or analysis
+            plural = w.endswith("s") and not w.casefold().endswith(("us", "ss", "is"))
+            if SequenceMatcher(None, typed[: len(w) + 2], w.casefold()).ratio() < 0.5:
+                continue              # परिवहन (parivhan) is not previous
+            for key in {english_sound(w), english_sound(w[:-1]) if plural else ""}:
                 if len(key) >= 3 and sound.startswith(key) and 0 < len(sound) - len(key) <= 2 \
                         and len(key) > len(found_key):
                     found, found_key = w, key
@@ -329,16 +391,37 @@ most best all every each some many few one two three four five six seven eight n
 
 _PLURAL = ("ों", "ें")   # फिटिंगों, मशीनें: a Hindi plural ending on an English word
 
+# Formal Hindi words -> the English words they translate, in the order to prefer. A word turns into
+# the first of these the Bite itself uses (as the Bite spells it); with none, it stays Hindi.
+FORMAL = {
+    "संयंत्र": "plant plants factory unit", "परीक्षण": "testing test tests trial trials",
+    "आपूर्तिकर्ता": "suppliers supplier vendors vendor", "आपूर्ति": "supply supplies",
+    "क्षेत्र": "zone zones area areas sector region", "बाजार": "market markets",
+    "बाज़ार": "market markets", "उत्पाद": "product products", "ग्राहक": "customers customer clients client",
+    "निर्यात": "exports export", "आयात": "imports import", "विनिर्माण": "manufacturing",
+    "निर्माता": "manufacturers manufacturer maker makers", "प्रौद्योगिकी": "technology tech",
+    "तकनीक": "technology tech", "निवेशक": "investors investor", "निवेश": "investment investments",
+    "कर्मचारी": "employees employee staff workers", "गोदाम": "warehouse warehouses",
+    "बिक्री": "sales", "प्रबंधक": "manager managers", "नमूना": "sample samples", "नमूने": "samples sample",
+    "गुणवत्ता": "quality", "वितरक": "distributors distributor dealers dealer", "विपणन": "marketing",
+    "प्रशिक्षण": "training", "ऊर्जा": "energy power", "सौर": "solar", "प्रकाश": "lighting light lights",
+    "उपकरण": "equipment devices device", "भंडार": "inventory stock", "मॉडल": "model models",
+}
+_FORMAL_PLURAL = ("ों", "ओं", "ें")
+
 
 def word(devanagari: str, vocab: Vocabulary | None = None) -> str:
     """One Devanagari word in Hinglish letters."""
+    vocab = vocab or Vocabulary()
+    english = vocab.formal(devanagari)
+    if english:
+        return english
     if devanagari in WORDS:
         return WORDS[devanagari]
-    vocab = vocab or Vocabulary()
     for ending in _PLURAL:            # an English word with a Hindi plural ending: मॉडलों models
         if devanagari.endswith(ending) and len(devanagari) > len(ending) + 1:
             stem = devanagari[: -len(ending)]
-            if stem in WORDS and WORDS[stem].isascii() and stem not in ("कार",):
+            if stem in _ENGLISH:
                 return WORDS[stem] + "s"
             units = _units(stem)
             _drop_schwa(units)
@@ -350,7 +433,8 @@ def word(devanagari: str, vocab: Vocabulary | None = None) -> str:
         return devanagari
     _drop_schwa(units)
     typed = _typed(units)
-    return vocab.match(typed, _sound(units)) or typed
+    # the Bite's own words first (its spelling of a name), then the list of places
+    return vocab.match(typed, _sound(units)) or PLACES.get(devanagari) or typed
 
 
 def to_hinglish(text: str, vocab: Vocabulary | None = None) -> str:
