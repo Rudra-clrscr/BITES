@@ -152,3 +152,9 @@ def test_collection_centres_and_solar_powered():
     assert to_hinglish("केंद्र सरकार की शक्ति") == "Kendra sarkar ki shakti"
     # a short word alike as typed is not swapped (साइट is site, not city)
     assert to_hinglish("नई साइट", Vocabulary("the city")) == "Nayi site"
+
+
+def test_the_flapped_d_is_typed_d():
+    # ड़ and ढ़ as people type them: jode, thoda, padhai (staging, 1 Jan 2027: "jore gaye")
+    assert to_hinglish("सोलर कूलर जोड़े गए। थोड़ा पढ़ाई, लड़की, सड़क, बढ़ा।") == \
+        "Solar cooler jode gaye. Thoda padhai, ladki, sadak, badha."
