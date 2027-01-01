@@ -42,7 +42,7 @@
 # a language the user picks. `translate_system` + `translate`; `translate_fix` is added to the
 # request when the first translation came back in the wrong language.
 
-version: bite-summary-v25
+version: bite-summary-v26
 
 system: |-
   You write BONC Bite summaries for a B2B business network.
@@ -224,6 +224,6 @@ translator: |-
 # app/hinglish.py writes that in Latin letters, the English words with their English spelling.
 # {text} is the numbered lines.
 translator_hinglish: |-
-  Translate the following text into Hindi, the way people in Indian business speak it every day (Hinglish), written in Devanagari. Keep the English words they use, written in Devanagari: plant → प्लांट (not संयंत्र), testing → टेस्टिंग (not परीक्षण), supplier → सप्लायर (not आपूर्तिकर्ता), market → मार्केट (not बाज़ार), zone → ज़ोन (not क्षेत्र), sample → सैंपल (not नमूना), warehouse → वेयरहाउस. Product and technical words stay English too: compostable → कम्पोस्टेबल, cold chain → कोल्ड चेन. Keep names and abbreviations as written. It is a short business post: a headline, its points, and the labels of its card. Each numbered line is one piece: keep the same numbers, one line each. Note that you should only output the translated result without any additional explanation:
+  Translate the following text into Hindi, the way people in Indian business speak it every day (Hinglish), written in Devanagari. Keep the English words they use, written in Devanagari: plant → प्लांट (not संयंत्र), testing → टेस्टिंग (not परीक्षण), supplier → सप्लायर (not आपूर्तिकर्ता), market → मार्केट (not बाज़ार), zone → ज़ोन (not क्षेत्र), sample → सैंपल (not नमूना), warehouse → वेयरहाउस, collection centre → कलेक्शन सेंटर (not संग्रह केंद्र), solar-powered → सोलर-पावर्ड (not सौर-शक्ति). Product and technical words stay English too: compostable → कम्पोस्टेबल, cold chain → कोल्ड चेन. Keep names and abbreviations as written. It is a short business post: a headline, its points, and the labels of its card. Each numbered line is one piece: keep the same numbers, one line each. Note that you should only output the translated result without any additional explanation:
 
   {text}

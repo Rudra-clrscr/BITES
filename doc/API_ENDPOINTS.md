@@ -174,7 +174,7 @@ from `GET /v1/bite/languages`.
 - `SourceLanguage` and `SourceLanguageName`.
 - `Warnings`, for example `number_left_out` or `number_not_in_source`. The card's figures are checked too.
   `untranslated_words` lists words that are not words of the language ("मार्केट पULSE", "bulbs").
-  `name_left_out` (from Hinglish into English) lists names of the Bite the translation lost ("Chakan").
+  `name_left_out` (from Hinglish into English) lists names of the Bite the translation lost ("Chakan"); a name of the points must be in the translated points, not only in the headline.
   Either is asked for once more before the answer comes back with the warning.
 - `Model`: "BONC B&G AI Translate" (Tencent Hy-MT3 1.8B, a model made only to translate), into
   every language. Into Hinglish it writes everyday Hindi, which the service writes in Latin letters

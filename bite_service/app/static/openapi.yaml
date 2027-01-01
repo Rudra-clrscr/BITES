@@ -731,7 +731,8 @@ paths:
         that are not words of the language: half in English letters such as "मार्केट पULSE",
         an everyday English word such as "bulbs", or a sign written twice; `Values` are the words,
         as written; names and abbreviations such as GreenPack and LED are fine), `name_left_out`
-        (from Hinglish into English: a name of the Bite, such as Chakan, that the translation lost;
+        (from Hinglish into English: a name of the Bite, such as Chakan, that the translation lost; a
+        name of the points must be in the translated points, not only in the headline;
         `Values` are the names), `summary_cut`. A translation with such words or lost names is asked
         for once more, naming them, before it is returned.
 
