@@ -323,7 +323,7 @@ paths:
         | `fact` | `{"Text": "..."}` | Advanced Bite only: one fact found |
         | `headline` | `{"Delta": "Green"}` | append to the headline |
         | `summary` | `{"Delta": "Pack opened"}` | append to the summary |
-        | `reset` | `{"Attempt": 2, "Reason": "too_long"}` | clear both fields: it is written again (`too_long`, `too_short`, `missing_facts`, `wrong_language`, `translating`, `repeated_points`, `invalid_output`) |
+        | `reset` | `{"Attempt": 2, "Reason": "too_long"}` | clear both fields: it is written again (`too_long`, `too_short`, `missing_facts`, `wrong_language`, `translating`, `repeated_points`, `invalid_output`; a translation also `name_left_out`) |
         | `done` | `{"Result": {...}}` | **replace** the streamed text with the Result |
         | `failed` | `{"code": "timeout", "message": "..."}` | offer manual writing |
         | `cancelled` | `{"code": "cancelled", ...}` | |
@@ -730,14 +730,16 @@ paths:
         `language_mismatch` (still not in the language asked for), `untranslated_words` (words
         that are not words of the language: half in English letters such as "मार्केट पULSE",
         an everyday English word such as "bulbs", or a sign written twice; `Values` are the words,
-        as written; names and abbreviations such as GreenPack and LED are fine), `summary_cut`.
-        A translation with such words is asked for once more, naming them, before it is returned.
+        as written; names and abbreviations such as GreenPack and LED are fine), `name_left_out`
+        (from Hinglish into English: a name of the Bite, such as Chakan, that the translation lost;
+        `Values` are the names), `summary_cut`. A translation with such words or lost names is asked
+        for once more, naming them, before it is returned.
 
         Translations are made by BONC B&G AI Translate (Tencent Hy-MT3 1.8B), a model made only to
         translate: `Result.Model` says "BONC B&G AI Translate". Into Hinglish, it writes everyday
         business Hindi and the service writes that in Latin letters, English words with their English
         spelling ("Site par ghoomkar har fitting ki ginti karein"); a Bite in Hindi becomes Hinglish
-        with no model, at once. Only a Bite written IN Hinglish is translated by BONC B&G AI
+        with no model, at once, its Indian places spelt as in English (चाकण Chakan, नासिक Nashik). Only a Bite written IN Hinglish is translated by BONC B&G AI
         (`Result.Model` "BONC B&G AI"). The answer is the same either way.
 
         Send the Bite's `Layout` too and its card is translated with it, in the same call: the tag,
@@ -2281,7 +2283,7 @@ components:
       properties:
         Code:
           type: string
-          enum: [number_not_in_source, number_left_out, script_mismatch, language_mismatch, untranslated_words, summary_cut, headline_cut, model_stopped_early, input_truncated, facts_left_out]
+          enum: [number_not_in_source, number_left_out, script_mismatch, language_mismatch, untranslated_words, name_left_out, summary_cut, headline_cut, model_stopped_early, input_truncated, facts_left_out]
         Values: {type: array, items: {type: string}}
 
     Measurement:

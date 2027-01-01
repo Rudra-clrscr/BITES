@@ -128,7 +128,7 @@ class TranslatorSettings:
     model: str = ""             # its name on the model server; TRANSLATE_MODEL wins over it
     name: str = "BONC B&G AI Translate"   # Result.Model of a translation it made
     bite_model_sources: tuple = ("hi-Latn",)   # read by the Bite model: Hinglish
-    temperature: float = 0.7    # what its makers give for it
+    temperature: float = 0.1    # its makers give 0.7; 0.1 makes up fewer words (settings.yaml)
     max_tokens: int = 1600
 
 
@@ -164,6 +164,7 @@ class Prompts:
     translate: str = ""
     translate_fix: str = ""     # added when the translation came back in the wrong language
     translate_words: str = ""   # and names the words that were not words of it ({words})
+    translate_names: str = ""   # added when names of the Bite were left out ({names})
     translator: str = ""        # the translation model's prompt ({language}, {text}): no JSON
     translator_hinglish: str = ""   # its prompt for Hinglish: everyday Hindi, in Devanagari ({text})
     # format id (app/formats.py) -> the instruction that follows the article
@@ -197,6 +198,7 @@ class Prompts:
                    translate_system=raw["translate_system"], translate=raw["translate"],
                    translate_fix=raw["translate_fix"],
                    translate_words=str(raw.get("translate_words") or ""),
+                   translate_names=str(raw.get("translate_names") or ""),
                    translator=str(raw.get("translator") or ""),
                    translator_hinglish=str(raw.get("translator_hinglish") or ""),
                    formats={k: str(v) for k, v in formats.items()})

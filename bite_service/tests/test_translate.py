@@ -7,7 +7,7 @@ from app.config import Settings
 from app.language import resolve
 from app.llm import ScriptedClient
 from app.summarizer import Article, Summarizer, SummaryFailed
-from app.translate import TranslateRequest, odd_words, structure, translate
+from app.translate import TranslateRequest, left_out_names, odd_words, structure, translate
 from tests.test_api import make_app, wait_done
 
 HINDI = ("हमारी कंपनी GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला। इसमें 120 लोग काम करते हैं "
@@ -350,6 +350,40 @@ def test_every_language_goes_to_it_but_a_bite_in_hinglish():
                                       summary="• GreenPack ne Pune mein plant khola.\n• Isme 120 log kaam karte hain.\n"
                                               "• Yeh roz 4.5 tonne banata hai."))
     assert client.models == [None] and client.schemas[0] is not None and r.Model == "BONC B&G AI"
+
+
+HINGLISH_CHAKAN = ("• GreenPack Industries ne is March Chakan, Pune mein apna doosra plant khola.\n"
+                   "• Isme 120 log kaam karte hain.\n• Yeh roz 4.5 ton compostable packaging banata hai.")
+
+
+def _english(first_point: str) -> str:
+    return json.dumps({"headline": "GreenPack opens a second plant in Pune",
+                       "points": [first_point, "It employs 120 people.", "It makes 4.5 tonnes of compostable packaging a day."]})
+
+
+def test_the_names_of_a_bite_in_latin_letters():
+    src = "GreenPack ne Pune mein plant khola\n• Is March Chakan mein khola. Talk to Sahyadri, #Pune, LED."
+    assert left_out_names(src, "GreenPack opened a plant in Pune this March.") == ["Chakan", "Sahyadri"]
+    assert left_out_names(src, "GreenPack, Chakan (Pune) and Sahyadri") == []
+    # not a word that starts a line or a sentence, a month, a hashtag or an abbreviation
+    assert left_out_names("Talk to them. Start now in March, #Pune, with LED.", "") == []
+
+
+def test_a_name_left_out_from_hinglish_into_english_is_asked_for_again():
+    s, client = summarizer([_english("GreenPack Industries opened its second plant in Pune this March."),
+                            _english("GreenPack Industries opened its second plant in Chakan, Pune, this March.")])
+    s.settings.retries.language = 1
+    r = translate(s, TranslateRequest(headline="GreenPack ne Pune mein doosra plant khola", summary=HINGLISH_CHAKAN,
+                                      target="en", source="hi-Latn"))
+    assert r.Attempts == 2 and "Chakan" in r.Summary and r.Warnings == []
+    retry = client.calls[1][-1]["content"]
+    assert "Chakan" in retry and "must be in" not in retry      # the names, not "wrong language"
+    # left out twice: the answer, and a warning
+    s, client = summarizer([_english("GreenPack Industries opened its second plant in Pune this March.")] * 2)
+    s.settings.retries.language = 1
+    r = translate(s, TranslateRequest(headline="GreenPack ne Pune mein doosra plant khola", summary=HINGLISH_CHAKAN,
+                                      target="en", source="hi-Latn"))
+    assert {"Code": "name_left_out", "Values": ["Chakan"]} in r.Warnings
 
 
 def test_english_into_hinglish_is_its_everyday_hindi_in_latin_letters():
