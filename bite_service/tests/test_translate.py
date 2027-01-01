@@ -386,6 +386,23 @@ def test_a_name_left_out_from_hinglish_into_english_is_asked_for_again():
     assert {"Code": "name_left_out", "Values": ["Chakan"]} in r.Warnings
 
 
+def test_a_name_of_the_points_kept_in_the_headline_alone_is_still_left_out():
+    # staging, 1 Jan 2027: "Chakan" in the headline, gone from the points
+    in_headline = json.dumps({"headline": "New plant opens in Chakan",
+                              "points": ["GreenPack Industries opened its second plant in Pune this March.",
+                                         "It employs 120 people.", "It makes 4.5 tonnes of compostable packaging a day."]})
+    s, client = summarizer([in_headline, _english("GreenPack Industries opened its second plant in Chakan, Pune, this March.")])
+    s.settings.retries.language = 1
+    r = translate(s, TranslateRequest(headline="Chakan mein naya plant shuru", summary=HINGLISH_CHAKAN,
+                                      target="en", source="hi-Latn"))
+    assert r.Attempts == 2 and "Chakan" in r.Summary and r.Warnings == []
+    # a name of the headline may move into the points
+    s, client = summarizer([_english("GreenPack Industries opened its second plant in Chakan, Pune, this March.")])
+    r = translate(s, TranslateRequest(headline="Chakan mein naya plant shuru", summary=HINGLISH_CHAKAN,
+                                      target="en", source="hi-Latn"))
+    assert r.Attempts == 1 and r.Warnings == []
+
+
 def test_english_into_hinglish_is_its_everyday_hindi_in_latin_letters():
     lines = ["1. पुणे में GreenPack का दूसरा प्लांट", "2. GreenPack ने मार्च 2026 में पुणे में दूसरा प्लांट खोला।",
              "3. इसमें 120 लोग काम करते हैं।", "4. यह रोज़ 4.5 टन बनाता है।"]

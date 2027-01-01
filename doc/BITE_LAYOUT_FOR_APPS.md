@@ -199,7 +199,8 @@ the author keeps the translation.
   sign written twice. The AI is asked once more, naming those words, before you get the answer, so
   if they are still there, show the author the warning and ask them to fix those words. Names and
   abbreviations (GreenPack, LED) are not flagged. From Hinglish into English, `name_left_out` lists
-  names of the Bite the translation lost ("Chakan"), after asking once more: show it the same way.
+  names of the Bite the translation lost ("Chakan"; a name of the points must be in the translated
+  points, not only in the headline), after asking once more: show it the same way.
   A wrong word that is a real word can't be caught:
   ask the author to read the translation before posting.
 

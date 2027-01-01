@@ -505,10 +505,14 @@ def translate(s: "Summarizer", req: TranslateRequest, on_event: "OnEvent | None"
     # Names are checked from Hinglish into English: both in Latin letters, so a name stays as it
     # is. (Into another language a company's English words may be translated: Milk Producers.)
     check_names = source.code == "hi-Latn" and target.code == "en"
-    bite_text = f"{req.headline}\n{req.summary}"
 
     def missing(headline: str, summary: str) -> list[str]:
-        return left_out_names(bite_text, f"{headline}\n{summary}") if check_names else []
+        """Names the translation left out. A name of the summary must be in the summary (a name kept
+        in the headline alone still lost it from the points); one of the headline anywhere."""
+        if not check_names:
+            return []
+        lost = left_out_names(req.headline, f"{headline}\n{summary}")
+        return lost + [w for w in left_out_names(req.summary, summary) if w not in lost]
 
     def problems(headline: str, summary: str, answer: dict) -> int:
         """0 for a good answer; the wrong language outweighs a few odd words or a lost name."""

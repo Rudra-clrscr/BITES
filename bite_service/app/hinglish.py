@@ -58,7 +58,7 @@ WORDS = {
     "डेटा": "data", "डाटा": "data", "सेट": "set", "प्लान": "plan", "ऑर्डर": "order", "ऑर्डरों": "orders",
     "बजट": "budget", "कंपनी": "company", "कंपनियों": "companies", "कंपनियां": "companies",
     "कंपनियाँ": "companies", "जॉब": "job", "बॉस": "boss", "शॉप": "shop", "बिल": "bill", "फंड": "fund", "लोन": "loan",
-    "डेयरी": "dairy", "डेरी": "dairy",
+    "डेयरी": "dairy", "डेरी": "dairy", "कोल्ड": "cold", "चेन": "chain",
     # months and places: no English text to take their spelling from when the Bite is in Hindi
     "जनवरी": "January", "फरवरी": "February", "फ़रवरी": "February", "मार्च": "March", "अप्रैल": "April",
     "मई": "May", "जून": "June", "जुलाई": "July", "अगस्त": "August", "सितंबर": "September",
@@ -77,7 +77,7 @@ WORDS = {
 
 # The English words of WORDS: a Hindi plural ending on one is an English plural (टीमों teams).
 _ENGLISH = {"टीम", "फोन", "फ़ोन", "ऐप", "डेटा", "डाटा", "सेट", "प्लान", "ऑर्डर", "बजट", "जॉब", "बॉस", "शॉप",
-            "बिल", "फंड", "लोन"}
+            "बिल", "फंड", "लोन", "चेन"}
 
 # English words that business Hindi writes as they sound. The English words of the Bite being
 # translated are added to these for each translation.
@@ -95,7 +95,8 @@ truck trucks update user users warehouse zone zones bulb bulbs lamp lamps solar 
 sensors picking setup online offline target video brand marketplace compostable recyclable
 biodegradable plastic plastics material materials premium organic recycling energy electric charging
 manufacturing manufacturer manufacturers vendor vendors distributor distributors inventory source
-sources shipment shipments cooler coolers record records mobile
+sources shipment shipments cooler coolers record records mobile collection collections centre
+centres center centers powered storage
 """.split()
 
 
@@ -265,6 +266,20 @@ def _distance(a: str, b: str) -> int:
     return prev[-1]
 
 
+# An English word spelt the way Hinglish types it, to compare its letters with a Hindi word's:
+# collection -> kolekshan (कलेक्शन kalekshan). Only for four sounds or more, all matching:
+# a short word alike as typed is too often a Hindi one (साइट is site, not city).
+_AS_TYPED = [(r"tion|sion", "shan"), (r"ck", "k"), (r"c(?=[eiy])", "s"), (r"c", "k"), (r"ph", "f"),
+             (r"([a-z])\1", r"\1")]
+
+
+def as_typed(word: str) -> str:
+    out = word.casefold()
+    for pattern, repl in _AS_TYPED:
+        out = re.sub(pattern, repl, out)
+    return out
+
+
 class Vocabulary:
     """The English words a Hindi word written as it sounds can go back to: LOANWORDS, and the
     words of the text being translated, which keep their own spelling (names: Sharma, Pune)."""
@@ -276,16 +291,18 @@ class Vocabulary:
         loan = set(LOANWORDS)
         small = {w for w in re.findall(r"[A-Za-z]+", source_text or "") if w.islower()}
         for line in (source_text or "").split("\n"):
-            for i, m in enumerate(re.finditer(r"[A-Za-z][A-Za-z'-]*[A-Za-z]", line)):
-                w = m.group(0)
+            for m in re.finditer(r"[A-Za-z][A-Za-z'-]*[A-Za-z]", line):
+                w, before = m.group(0), line[: m.start()]
+                starts = not before.strip(" \t•*–—-\"'(") or before.rstrip()[-1:] in ".!?:"
                 if len(w) < 3:
                     continue              # "at", "to": they match Hindi words (हट)
                 self.source.add(w)
                 self._add(w)
-                # capitalised, and never written small: a name. At the start of a sentence
-                # only if it is not an everyday word ("Suppliers say", "Walk the site").
+                # capitalised, and never written small: a name. At the start of a sentence (of a
+                # line, or after a full stop) only if it is not an everyday word ("Suppliers say",
+                # "Walk the site", "... in March. Testing starts").
                 if w[0].isupper() and not w.isupper() and w.casefold() not in small \
-                        and (i > 0 or (w.casefold() not in loan and w.casefold() not in _EVERYDAY)):
+                        and (not starts or (w.casefold() not in loan and w.casefold() not in _EVERYDAY)):
                     self.names.add(w)
         for w in LOANWORDS:
             self._add(w)
@@ -320,6 +337,8 @@ class Vocabulary:
             loan = close and ("T" in sound or "D" in sound)
             for w in words:
                 score = SequenceMatcher(None, typed, w.casefold()).ratio()
+                if close and len(sound) >= 4:   # कलेक्शन collection: alike as typed (kolekshan)
+                    score = max(score, SequenceMatcher(None, typed, as_typed(w)).ratio())
                 if len(sound) < 3 and score < (0.6 if loan else 0.75 if w in self.names else 0.8):
                     continue          # two consonants match too many Hindi words (कर, मांग)
                 if len(sound) < 2 and w not in self.names:
@@ -351,6 +370,9 @@ class Vocabulary:
         if not stem:
             return None
         mine = {w.casefold(): w for w in self.source}
+        for w in self.source:         # solar-powered: powered
+            for part in w.split("-")[1:] if "-" in w else ():
+                mine.setdefault(part.casefold(), part)
         candidates = FORMAL[stem].split()
         if plural:                    # संयंत्रों: the Bite's plural first
             candidates = sorted(candidates, key=lambda w: not w.endswith("s"))
@@ -406,6 +428,8 @@ FORMAL = {
     "गुणवत्ता": "quality", "वितरक": "distributors distributor dealers dealer", "विपणन": "marketing",
     "प्रशिक्षण": "training", "ऊर्जा": "energy power", "सौर": "solar", "प्रकाश": "lighting light lights",
     "उपकरण": "equipment devices device", "भंडार": "inventory stock", "मॉडल": "model models",
+    "संग्रह": "collection collections storage", "केंद्र": "centre center hub centres centers hubs",
+    "शक्ति": "powered power",
 }
 _FORMAL_PLURAL = ("ों", "ओं", "ें")
 
@@ -437,10 +461,24 @@ def word(devanagari: str, vocab: Vocabulary | None = None) -> str:
     return vocab.match(typed, _sound(units)) or PLACES.get(devanagari) or typed
 
 
+_LATIN_WORD = re.compile(r"(?<![A-Za-z#@'-])[A-Z][a-z]+(?![A-Za-z'-])")
+
+
+def _small(m: re.Match, vocab: Vocabulary) -> str:
+    """An English word the translator kept with the capital it had at the start of a sentence of
+    the Bite ("Testing with suppliers..." -> "suppliers ke saath testing"): written small, unless it
+    is a name of the Bite. The start of a sentence gets its capital back after."""
+    w = m.group(0)
+    if w in vocab.names or (w.casefold() not in LOANWORDS and w not in vocab.source):
+        return w
+    return w.casefold()
+
+
 def to_hinglish(text: str, vocab: Vocabulary | None = None) -> str:
     """`text` with every Devanagari word in Hinglish letters; the rest as it is. A sentence starts
     with a capital (Hindi has none to copy)."""
     vocab = vocab or Vocabulary()
     text = unicodedata.normalize("NFC", text).translate(_DIGITS).replace("।", ".").replace("॥", ".")
     out = _DEVANAGARI_WORD.sub(lambda m: word(m.group(0), vocab), text)
+    out = _LATIN_WORD.sub(lambda m: _small(m, vocab), out)
     return _SENTENCE.sub(lambda m: m.group(1) + m.group(2).upper(), out)

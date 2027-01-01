@@ -121,3 +121,34 @@ def test_english_sounds():
 
 def test_an_m_before_p_is_written_either_way():
     assert word("कम्पोस्टेबल", Vocabulary()) == word("कंपोस्टेबल", Vocabulary()) == "compostable"
+
+
+def test_cold_chain_in_a_bite_written_in_hindi():
+    # staging, 1 Jan 2027: "naya kold chen plant"
+    assert to_hinglish("नया कोल्ड चेन प्लांट, कोल्ड चेनों में") == "Naya cold chain plant, cold chains mein"
+
+
+NASHIK = ("Nashik dairy adds solar coolers\nA Nashik dairy installed compostable packaging and solar-powered "
+          "milk coolers at three collection centres. Testing with suppliers starts in March.")
+
+
+def test_a_word_that_starts_a_sentence_of_the_bite_is_not_a_name():
+    v = Vocabulary(NASHIK)
+    assert "Testing" not in v.names and {"Nashik", "March"} <= v.names
+    # the translator kept "Testing" in Latin letters, with the capital of the Bite's sentence
+    assert to_hinglish("सप्लायर्स के साथ Testing मार्च में शुरू होगी।", v) == \
+        "Suppliers ke saath testing March mein shuru hogi."
+    assert to_hinglish("टेस्टिंग मार्च में। Testing अब।", v) == "Testing March mein. Testing ab."
+
+
+def test_collection_centres_and_solar_powered():
+    v = Vocabulary(NASHIK)
+    # formal Hindi (staging, 1 Jan 2027: "sangrah kendron", "solar-shakti")
+    assert to_hinglish("तीन संग्रह केंद्रों पर सौर-शक्ति वाले कूलर", v) == \
+        "Teen collection centres par solar-powered wale cooler"
+    # the English words as Hindi writes them: alike when typed (kalekshan, kolekshan)
+    assert to_hinglish("तीन कलेक्शन सेंटरों पर सोलर-पावर्ड कूलर", v) == "Teen collection centres par solar-powered cooler"
+    # with no such word in the Bite, the Hindi stays
+    assert to_hinglish("केंद्र सरकार की शक्ति") == "Kendra sarkar ki shakti"
+    # a short word alike as typed is not swapped (साइट is site, not city)
+    assert to_hinglish("नई साइट", Vocabulary("the city")) == "Nayi site"
